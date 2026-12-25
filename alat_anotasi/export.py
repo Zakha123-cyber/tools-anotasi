@@ -26,6 +26,7 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True) -> Path:
     notes_unknown: list[str] = []
     notes_skipped: list[str] = []
     notes_missing: list[str] = []
+    notes_dup: list[str] = []
     per_split: dict[str, list] = {s: [] for s in SPLITS}
 
     for st in sorted(store.all(), key=lambda s: s.item_id):
@@ -58,11 +59,27 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True) -> Path:
         sdir = out / split
         sdir.mkdir()
         images, annotations = [], []
+        seen_src: set[Path] = set()
+        used_names: set[str] = set()
         for st, src in items:
-            shutil.copy2(src, sdir / src.name)
+            resolved = src.resolve()
+            if resolved in seen_src:
+                notes_dup.append(f"Foto {st.item_id}: file {src.name} sudah diekspor "
+                                 f"di split {split} oleh foto lain, dilewati")
+                continue
+            seen_src.add(resolved)
+            fname, n = src.name, 1
+            while fname.lower() in used_names:
+                n += 1
+                fname = f"{src.stem}_{n}{src.suffix}"
+            if fname != src.name:
+                notes_dup.append(f"Foto {st.item_id}: nama {src.name} sudah dipakai "
+                                 f"di split {split}, disalin sebagai {fname}")
+            used_names.add(fname.lower())
+            shutil.copy2(src, sdir / fname)
             w, h = st.photo_size or [0, 0]
             image_id = len(images) + 1
-            images.append({"id": image_id, "file_name": src.name, "width": w, "height": h})
+            images.append({"id": image_id, "file_name": fname, "width": w, "height": h})
             for a in st.annotations:
                 if not a.polygon:
                     notes_skipped.append(
@@ -92,7 +109,8 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True) -> Path:
                  f"{sum(c[1] for c in counts.values())} anotasi")
     for title, notes in (("Peringatan split tidak dikenal", notes_unknown),
                          ("Anotasi dilewati", notes_skipped),
-                         ("Foto tidak ditemukan", notes_missing)):
+                         ("Foto tidak ditemukan", notes_missing),
+                         ("Duplikat atau nama file bentrok", notes_dup)):
         if notes:
             lines += ["", f"{title}:"] + [f"  - {n}" for n in notes]
     (out / "export_report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -121,3 +121,37 @@ def test_report_counts(tmp_path):
     out = export_coco(make_store(tmp_path, make_state(tmp_path, 1)), tmp_path / "out")
     report = (out / "export_report.txt").read_text(encoding="utf-8")
     assert "train: 1 gambar, 1 anotasi" in report
+
+
+def test_same_source_file_twice_exported_once_and_reported(tmp_path):
+    a = make_state(tmp_path, 1)
+    b = make_state(tmp_path, 2)
+    b.photo = a.photo
+    out = export_coco(make_store(tmp_path, a, b), tmp_path / "out")
+    coco = load(out, "train")
+    assert len(coco["images"]) == 1
+    report = (out / "export_report.txt").read_text(encoding="utf-8")
+    assert "Foto 2" in report and "sudah diekspor" in report
+
+
+def test_same_name_different_source_renamed_and_reported(tmp_path):
+    a = make_state(tmp_path, 1, name="foto.jpg")
+    b = make_state(tmp_path, 2, name="x.jpg")
+    other = tmp_path / "src2" / "foto.jpg"
+    other.parent.mkdir()
+    other.write_bytes(b"other")
+    b.photo = str(other)
+    c = make_state(tmp_path, 3, name="y.jpg")
+    other3 = tmp_path / "src3" / "foto.jpg"
+    other3.parent.mkdir()
+    other3.write_bytes(b"third")
+    c.photo = str(other3)
+    out = export_coco(make_store(tmp_path, a, b, c), tmp_path / "out")
+    coco = load(out, "train")
+    names = [i["file_name"] for i in coco["images"]]
+    assert names == ["foto.jpg", "foto_2.jpg", "foto_3.jpg"]
+    assert (out / "train" / "foto.jpg").read_bytes() == b"fakejpg"
+    assert (out / "train" / "foto_2.jpg").read_bytes() == b"other"
+    assert (out / "train" / "foto_3.jpg").read_bytes() == b"third"
+    report = (out / "export_report.txt").read_text(encoding="utf-8")
+    assert "foto_2.jpg" in report
