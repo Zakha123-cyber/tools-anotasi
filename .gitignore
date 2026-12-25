@@ -1,0 +1,7 @@
+.venv/
+workspace/
+export/
+__pycache__/
+*.pt
+.superpowers/
+.pytest_cache/
