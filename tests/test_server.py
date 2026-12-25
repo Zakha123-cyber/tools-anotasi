@@ -216,3 +216,33 @@ def test_mutations_rejected_on_unprocessed_and_problem(tmp_path):
         r = call()
         assert r.status_code == 400 and "bermasalah" in r.json()["detail"]
         assert store.load(4).status == "pasangan_bermasalah"
+
+
+def test_index_served(client):
+    import re
+    r = client.get("/")
+    assert r.status_code == 200 and "<canvas" in r.text
+    assets = re.findall(r'(?:src|href)="(/static/[^"]+)"', r.text)
+    assert "/static/app.js" in assets and "/static/style.css" in assets
+    for a in assets:
+        assert client.get(a).status_code == 200, a
+
+
+def test_pins_endpoint(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    pins = c.get("/api/items/4/pins").json()
+    assert [p["index"] for p in pins] == [1, 2, 3]
+    assert pins[1] == {"index": 2, "class_name": "Biji", "code": "B", "x": 600.0, "y": 700.0}
+    assert c.get("/api/items/99/pins").status_code == 404
+    st = store.load(4)
+    st.json = None
+    store.save(st)
+    assert c.get("/api/items/4/pins").status_code == 404
+
+
+def test_files_endpoint(client, tmp_path):
+    ds = tmp_path / "ds"
+    (ds / config.PHOTO_DIR / "subfolder").mkdir()
+    j = client.get("/api/files").json()
+    assert j == {"photos": ["SCN_004.jpg"], "refs": ["SCN-0004_ref.png"],
+                 "jsons": ["SCN-0004_coords.json"]}

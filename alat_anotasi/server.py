@@ -189,6 +189,26 @@ def create_app(store: Store, dataset_root: Path,
     def get_ref(item_id: int):
         return _file(item_id, "ref")
 
+    @app.get("/api/items/{item_id}/pins")
+    def get_pins(item_id: int):
+        st = get_state(item_id)
+        if not st.json or not Path(st.json).is_file():
+            raise HTTPException(404, "File JSON tidak ada")
+        try:
+            pins = load_pinfile(Path(st.json)).pins
+        except (ValueError, KeyError, OSError):
+            raise HTTPException(404, "File JSON tidak terbaca")
+        return [{"index": p.index, "class_name": p.class_name, "code": p.code,
+                 "x": p.x, "y": p.y} for p in pins]
+
+    @app.get("/api/files")
+    def list_files():
+        def names(folder: str) -> list[str]:
+            d = dataset_root / folder
+            return sorted(f.name for f in d.iterdir() if f.is_file()) if d.is_dir() else []
+        return {"photos": names(config.PHOTO_DIR), "refs": names(config.REF_DIR),
+                "jsons": names(config.JSON_DIR)}
+
     @app.post("/api/items/{item_id}/annotations/{aid}/point")
     def move_point(item_id: int, aid: str, body: Point):
         with lock:

@@ -1,3 +1,153 @@
 <!doctype html>
-<html lang="id"><head><meta charset="utf-8"><title>Alat Anotasi</title></head>
-<body><p>Alat Anotasi: antarmuka belum dipasang.</p></body></html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alat Anotasi</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="topbar">
+  <a href="#/" class="brand">Alat Anotasi</a>
+  <div id="editor-nav" hidden>
+    <a href="#/" class="btn ghost">&larr; Daftar</a>
+    <button type="button" id="btn-prev" title="Foto sebelumnya (&larr;)">&lsaquo; Sebelumnya</button>
+    <span id="nav-title"></span>
+    <button type="button" id="btn-next" title="Foto berikutnya (&rarr;)">Berikutnya &rsaquo;</button>
+  </div>
+  <div class="spacer"></div>
+  <div id="busy" hidden><span class="spinner"></span><span>Memproses&hellip;</span></div>
+</header>
+<div id="messages" aria-live="polite"></div>
+
+<main id="view-list" hidden>
+  <div class="list-head">
+    <h1>Daftar foto</h1>
+    <div class="actions">
+      <button type="button" id="btn-process-all">Proses semua yang belum</button>
+      <span class="sep"></span>
+      <label class="inline">Ekspor
+        <select id="sel-export">
+          <option value="done">Hanya yang selesai</option>
+          <option value="all">Semua foto</option>
+        </select>
+      </label>
+      <button type="button" id="btn-export">Ekspor</button>
+    </div>
+  </div>
+  <div id="process-box" class="box" hidden>
+    <div id="process-text"></div>
+    <div class="progress"><div id="process-bar"></div></div>
+  </div>
+  <div id="export-box" class="box" hidden></div>
+  <div class="filters">
+    <div id="status-filter" class="chips"></div>
+    <label class="inline"><input type="checkbox" id="chk-group" checked> Kelompokkan per tray</label>
+  </div>
+  <table id="items">
+    <thead>
+      <tr><th>Foto</th><th>Tray</th><th>Step</th><th>Split</th><th class="num">Anotasi</th>
+        <th class="num">Ber-flag</th><th class="num">Inlier</th><th>Status</th><th>Catatan</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <p id="list-empty" class="muted" hidden></p>
+</main>
+
+<main id="view-editor" hidden>
+  <section class="workarea">
+    <div class="toolbar">
+      <button type="button" id="btn-fit" title="Pas layar (F)">Pas layar</button>
+      <span id="zoom-label" class="muted"></span>
+      <span class="sep"></span>
+      <label class="inline">Kelas baru <select id="sel-new-class"></select></label>
+      <button type="button" id="btn-add" title="Tambah anotasi: N lalu klik biji">Tambah (N)</button>
+      <button type="button" id="btn-editpoly" title="Geser simpul polygon anotasi terpilih">Edit polygon</button>
+      <span class="sep"></span>
+      <button type="button" id="btn-ref" aria-pressed="false" title="Tampilkan foto ref (R)">Ref (R)</button>
+      <button type="button" id="btn-align" title="Buat pasangan titik ref dan foto secara manual">Selaraskan manual</button>
+      <label class="inline"><input type="checkbox" id="chk-labels" checked> Label</label>
+    </div>
+    <div id="modebar" hidden>
+      <span id="mode-text"></span>
+      <span id="mode-actions"></span>
+    </div>
+    <div class="stage">
+      <div id="ref-pane" class="pane" hidden>
+        <canvas id="cv-ref"></canvas>
+        <div class="pane-label">Foto ref (titik JSON asli)</div>
+        <div id="ref-loading" class="pane-msg" hidden></div>
+      </div>
+      <div id="photo-pane" class="pane">
+        <canvas id="cv-photo"></canvas>
+        <div id="photo-loading" class="pane-msg" hidden></div>
+      </div>
+    </div>
+    <div id="helpbar" class="helpbar"></div>
+  </section>
+
+  <aside class="side">
+    <section>
+      <div class="status-row">
+        <span id="st-badge" class="badge"></span>
+        <span id="st-count" class="muted"></span>
+      </div>
+      <div id="st-flags" class="tags"></div>
+      <div id="st-notice" class="notice" hidden></div>
+      <div id="sec-repair" hidden>
+        <h3>Pilih ulang pasangan file</h3>
+        <label class="field">Foto <select id="sel-pair-photo"></select></label>
+        <label class="field">Ref <select id="sel-pair-ref"></select></label>
+        <label class="field">JSON <select id="sel-pair-json"></select></label>
+        <button type="button" id="btn-pair">Simpan pasangan</button>
+      </div>
+      <div class="done-row">
+        <button type="button" id="btn-done" class="primary">Tandai selesai &amp; berikutnya (Enter)</button>
+        <button type="button" id="btn-undone" hidden>Buka lagi untuk diedit</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>Info foto</h3>
+      <dl id="meta" class="meta"></dl>
+    </section>
+
+    <section id="sec-selected">
+      <h3>Anotasi terpilih</h3>
+      <p id="sel-empty" class="muted">Klik polygon atau baris di daftar untuk memilih.</p>
+      <div id="sel-body" hidden>
+        <div class="sel-title"><span id="sel-swatch" class="swatch"></span><strong id="sel-name"></strong></div>
+        <label class="field">Kelas <select id="sel-class"></select></label>
+        <div id="sel-flags" class="tags"></div>
+        <div id="sel-info" class="muted small"></div>
+        <div class="btn-row">
+          <button type="button" id="btn-delete" class="danger">Hapus (Delete)</button>
+          <button type="button" id="btn-editpoly2">Edit polygon</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="ann-section">
+      <div class="h3-row">
+        <h3>Anotasi <span id="ann-count" class="muted"></span></h3>
+        <label class="inline small"><input type="checkbox" id="chk-flagged"> Hanya ber-flag</label>
+      </div>
+      <ul id="ann-list" class="ann-list"></ul>
+    </section>
+
+    <section>
+      <h3>Warna kelas</h3>
+      <ul id="legend" class="legend"></ul>
+    </section>
+  </aside>
+</main>
+
+<script src="/static/api.js"></script>
+<script src="/static/viewer.js"></script>
+<script src="/static/list.js"></script>
+<script src="/static/editor.js"></script>
+<script src="/static/editor-draw.js"></script>
+<script src="/static/editor-panel.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
