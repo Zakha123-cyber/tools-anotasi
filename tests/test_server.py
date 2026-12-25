@@ -503,3 +503,29 @@ def test_main_refuses_second_instance_and_keeps_lock(tmp_path, monkeypatch, caps
     assert (ws / locks.SERVER_LOCK).read_text(encoding="ascii") == "424242"
     out = capsys.readouterr().out
     assert "Server sudah berjalan" in out and "http://127.0.0.1:8765" in out
+
+
+def test_broken_state_file_does_not_break_list_or_get_overwritten(tmp_path):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    ws = tmp_path / "ws"
+    store = Store(ws)
+    c = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    items = c.get("/api/items").json()
+    assert len(items) == 1
+    iid = items[0]["item_id"]
+    p = ws / "items" / f"{iid:05d}.json"
+    p.write_text('{"item_id": %d}' % iid, encoding="utf-8")
+    before = p.read_bytes()
+    # buat app baru: rescan() tidak boleh menimpa file yang ada tetapi bermasalah
+    c2 = TestClient(create_app(Store(ws), ds, FakeSegmenter, allowed_hosts=HOSTS))
+    assert p.read_bytes() == before
+    assert c2.get("/api/items").status_code == 200
+    assert c2.get("/api/items").json() == []
+    b = c2.get("/api/broken").json()
+    assert len(b) == 1 and b[0]["file"] == p.name
+    assert c2.post("/api/process", json={}).status_code == 200
+    assert p.read_bytes() == before
+    r = c2.post("/api/export", json={"only_done": False})
+    assert r.status_code == 200 and r.json()["n_broken"] == 1
+    assert not list((ws / "items").glob("*.corrupt"))

@@ -21,7 +21,7 @@ from .pinfile import PinFileError, load_pinfile
 from .pipeline import (_recompute_flags, compute_status, init_state, needs_processing,
                        process_item, resegment, unblock_if_possible)
 from .segment import Segmenter
-from .store import Annotation, ItemState, Store
+from .store import Annotation, ItemState, StateFileError, Store
 
 STATIC = Path(__file__).resolve().parent / "static"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
@@ -147,7 +147,10 @@ def create_app(store: Store, dataset_root: Path,
         with lock:
             triplets = scan_dataset(dataset_root)
             for t in triplets:
-                st = store.load(t.item_id)
+                try:
+                    st = store.load(t.item_id)
+                except (StateFileError, OSError):
+                    continue  # file ada tetapi bermasalah: jangan ditimpa (lihat /api/broken)
                 if st is None:
                     store.save(init_state(t))
                 elif unblock_if_possible(st):
@@ -203,6 +206,10 @@ def create_app(store: Store, dataset_root: Path,
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/broken")
+    def broken_items():
+        return store.broken()
 
     @app.get("/api/items")
     def list_items():
@@ -447,7 +454,8 @@ def create_app(store: Store, dataset_root: Path,
             n_ann += len(d.get("annotations", []))
         return {"path": str(out), "n_images": n_img, "n_annotations": n_ann,
                 "n_skipped_annotations": stats.get("n_skipped_annotations", 0),
-                "n_missing_photos": stats.get("n_missing_photos", 0)}
+                "n_missing_photos": stats.get("n_missing_photos", 0),
+                "n_broken": stats.get("n_broken", 0)}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

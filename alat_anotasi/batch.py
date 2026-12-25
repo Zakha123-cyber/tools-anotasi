@@ -5,7 +5,7 @@ from . import config, locks
 from .console import safe_console
 from .pairing import scan_dataset
 from .pipeline import init_state, needs_processing, process_item, unblock_if_possible
-from .store import Store
+from .store import StateFileError, Store
 
 
 def main(argv=None) -> int:
@@ -42,7 +42,11 @@ def _run(args) -> int:
         triplets = [t for t in triplets if t.item_id in set(args.ids)]
     todo = []
     for t in triplets:
-        s = store.load(t.item_id)
+        try:
+            s = store.load(t.item_id)
+        except (StateFileError, OSError) as e:
+            print(f"SCN-{t.item_id:04d}: file status bermasalah, dilewati ({e})", flush=True)
+            continue
         if s is None:
             s = init_state(t)
             store.save(s)

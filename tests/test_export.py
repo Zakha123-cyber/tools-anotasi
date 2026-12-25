@@ -155,3 +155,14 @@ def test_same_name_different_source_renamed_and_reported(tmp_path):
     assert (out / "train" / "foto_3.jpg").read_bytes() == b"third"
     report = (out / "export_report.txt").read_text(encoding="utf-8")
     assert "foto_2.jpg" in report
+
+
+def test_export_skips_and_reports_broken_state(tmp_path):
+    store = make_store(tmp_path, make_state(tmp_path, 1))
+    (tmp_path / "ws" / "items" / "00002.json").write_text('{"item_id": 2}', encoding="utf-8")
+    stats = {}
+    out = export_coco(store, tmp_path / "out", stats=stats)
+    assert len(load(out, "train")["images"]) == 1
+    assert stats["n_broken"] == 1
+    rep = (out / "export_report.txt").read_text(encoding="utf-8")
+    assert "00002.json" in rep and "bermasalah" in rep

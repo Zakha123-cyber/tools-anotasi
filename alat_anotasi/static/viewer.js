@@ -124,7 +124,11 @@ const PAN_THRESHOLD_PX = 4;
 
 // Roda dari touchpad (dua jari) dibedakan dari roda mouse lewat bentuk deltanya:
 // mouse memberi deltaY bulat dan besar (biasanya 100/120), touchpad memberi delta kecil, pecahan, atau ada deltaX.
+// Chrome di Windows membagi delta roda mouse dengan skala layar (125% -> 80, 150% -> 66,67), jadi
+// wheelDelta lama (kelipatan 120 per takik mouse) dipakai lebih dulu untuk mengenali mouse.
 function isTouchpadScroll(e) {
+  const wy = e.wheelDeltaY || 0;
+  if (wy !== 0 && wy % 120 === 0 && !e.wheelDeltaX) return false;
   return e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
 }
 
@@ -139,7 +143,7 @@ function attachCanvas(view, h) {
     const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
     if (e.ctrlKey) {
       const dy = Math.max(-300, Math.min(300, e.deltaY * unit));
-      view.zoomAt(sx, sy, Math.exp(-dy * 0.01));
+      view.zoomAt(sx, sy, Math.min(1.25, Math.max(0.8, Math.exp(-dy * 0.01))));
     } else if (e.shiftKey) {
       view.panBy(-(e.deltaX || e.deltaY) * unit, 0);
     } else if (isTouchpadScroll(e)) {

@@ -154,15 +154,29 @@ class Store:
                 _replace(bak_tmp, bak)
         _replace(tmp, p)
 
-    def all(self) -> list[ItemState]:
+    def _scan(self) -> tuple[list[ItemState], list[dict]]:
         if not self.dir.is_dir():
-            return []
-        out = []
+            return [], []
+        out, bad = [], []
         for p in sorted(self.dir.iterdir()):
             m = _ITEM_FILE.match(p.name)
             if not m or not p.is_file():
                 continue
-            st = self.load(int(m.group(1)))
+            try:
+                st = self.load(int(m.group(1)))
+            except (StateFileError, OSError) as e:
+                log.error("Status %s dilewati: %s", p.name, e)
+                bad.append({"file": p.name, "error": str(e)})
+                continue
             if st is not None:
                 out.append(st)
-        return out
+        return out, bad
+
+    def all(self) -> list[ItemState]:
+        """Semua status yang terbaca. File bermasalah (skema tidak cocok / tidak terbaca) dilewati,
+        tidak diubah, dan didaftar di broken()."""
+        return self._scan()[0]
+
+    def broken(self) -> list[dict]:
+        """[{"file": nama, "error": pesan}] untuk file status yang ada tetapi tidak bisa dipakai."""
+        return self._scan()[1]

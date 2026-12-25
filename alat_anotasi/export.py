@@ -30,6 +30,7 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True,
     notes_skipped: list[str] = []
     notes_missing: list[str] = []
     notes_dup: list[str] = []
+    notes_broken = [f"{b['file']}: {b['error']}" for b in store.broken()]
     per_split: dict[str, list] = {s: [] for s in SPLITS}
 
     for st in sorted(store.all(), key=lambda s: s.item_id):
@@ -113,10 +114,12 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True,
     for title, notes in (("Peringatan split tidak dikenal", notes_unknown),
                          ("Anotasi dilewati", notes_skipped),
                          ("Foto tidak ditemukan", notes_missing),
-                         ("Duplikat atau nama file bentrok", notes_dup)):
+                         ("Duplikat atau nama file bentrok", notes_dup),
+                         ("File status bermasalah (tidak diekspor)", notes_broken)):
         if notes:
             lines += ["", f"{title}:"] + [f"  - {n}" for n in notes]
     (out / "export_report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if stats is not None:
-        stats.update(n_skipped_annotations=len(notes_skipped), n_missing_photos=len(notes_missing))
+        stats.update(n_skipped_annotations=len(notes_skipped), n_missing_photos=len(notes_missing),
+                     n_broken=len(notes_broken))
     return out

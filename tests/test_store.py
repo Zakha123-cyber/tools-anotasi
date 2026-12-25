@@ -101,8 +101,11 @@ def test_schema_mismatch_raises_and_keeps_file(tmp_path):
         st.load(9)
     assert p.exists() and not list((tmp_path / "items").glob("*.corrupt"))
     assert p.read_text(encoding="utf-8") == '{"item_id": 9}'
-    with pytest.raises(StateFileError):
-        st.all()
+    # all() melewati file bermasalah (tanpa mengubahnya) dan broken() melaporkannya
+    assert [x.item_id for x in st.all()] == [7]
+    b = st.broken()
+    assert len(b) == 1 and b[0]["file"] == "00009.json" and "00009.json" in b[0]["error"]
+    assert p.exists() and not list((tmp_path / "items").glob("*.corrupt"))
 
 
 def test_schema_mismatch_does_not_fall_back_to_bak(tmp_path):

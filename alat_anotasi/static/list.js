@@ -31,7 +31,15 @@ const List = {
   async fetch() {
     const r = await Api.get("/api/items");
     if (r) { this.items = r; this.loaded = true; }
+    const b = await Api.get("/api/broken");
+    if (Array.isArray(b)) this.showBroken(b);
     return r;
+  },
+
+  showBroken(list) {
+    const box = document.getElementById("broken-box");
+    box.replaceChildren(...list.map((b) => el("p", { class: "export-warn", text: `File status bermasalah: ${b.file} — ${b.error}` })));
+    box.hidden = list.length === 0;
   },
 
   // Urutan yang sama dipakai tabel dan navigasi ←/→ di editor.
@@ -171,6 +179,7 @@ const List = {
     const warns = [];
     if (nSkip) warns.push(`${nSkip} anotasi tanpa polygon dilewati (tidak ikut diekspor).`);
     if (nMiss) warns.push(`${nMiss} foto dilewati karena file fotonya tidak ditemukan.`);
+    if (r.n_broken) warns.push(`${r.n_broken} file status bermasalah tidak ikut diekspor.`);
     if (warns.length) warns.push("Rinciannya ada di export_report.txt di folder ekspor.");
     box.className = `box${warns.length ? " warn-box" : ""}`;
     box.setAttribute("role", warns.length ? "alert" : "status");
