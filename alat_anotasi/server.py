@@ -1,3 +1,4 @@
+import argparse
 import json
 import threading
 from dataclasses import asdict
@@ -85,8 +86,10 @@ def _safe_name(name: str) -> bool:
 
 
 def create_app(store: Store, dataset_root: Path,
-               segmenter_factory: Callable[[], Segmenter]) -> FastAPI:
+               segmenter_factory: Callable[[], Segmenter],
+               export_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Alat Anotasi")
+    export_root = Path(export_dir) if export_dir is not None else None
     dataset_root = Path(dataset_root)
     lock = threading.RLock()
     start_lock = threading.Lock()
@@ -378,7 +381,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.post("/api/export")
     def do_export(body: ExportBody):
         with lock:
-            out = export_coco(store, config.EXPORT_DIR, only_done=body.only_done)
+            out = export_coco(store, export_root or config.EXPORT_DIR, only_done=body.only_done)
         n_img = n_ann = 0
         for f in Path(out).glob("*/_annotations.coco.json"):
             d = json.loads(f.read_text(encoding="utf-8"))
@@ -388,3 +391,34 @@ def create_app(store: Store, dataset_root: Path,
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="python -m alat_anotasi.server")
+    ap.add_argument("--dataset", type=Path, default=config.DATASET_ROOT)
+    ap.add_argument("--workspace", type=Path, default=config.WORKSPACE)
+    ap.add_argument("--export-dir", type=Path, default=config.EXPORT_DIR)
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    import webbrowser
+
+    import uvicorn
+
+    args = parse_args(argv)
+    from .segment import SamSegmenter
+    app = create_app(Store(args.workspace), args.dataset, SamSegmenter,
+                     export_dir=args.export_dir)
+    url = f"http://127.0.0.1:{args.port}"
+    if not args.no_browser:
+        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
+    print(f"Alat Anotasi berjalan di {url} (Ctrl+C untuk berhenti)", flush=True)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -34,12 +34,18 @@ def main(argv=None) -> int:
     from .segment import SamSegmenter
     segmenter = SamSegmenter()
     t0 = time.time()
+    failed = 0
     for i, s in enumerate(todo, 1):
-        process_item(s, segmenter)
-        store.save(s)
+        try:
+            process_item(s, segmenter)
+            store.save(s)
+        except Exception as e:  # satu foto gagal tidak boleh menghentikan batch
+            failed += 1
+            print(f"[{i}/{len(todo)}] SCN-{s.item_id:04d}: GAGAL — {str(e) or repr(e)}", flush=True)
+            continue
         print(f"[{i}/{len(todo)}] SCN-{s.item_id:04d}: {len(s.annotations)} anotasi, {s.status}", flush=True)
-    print(f"Selesai dalam {time.time() - t0:.1f} s")
-    return 0
+    print(f"Selesai dalam {time.time() - t0:.1f} s" + (f", {failed} foto gagal" if failed else ""))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -246,3 +246,36 @@ def test_files_endpoint(client, tmp_path):
     j = client.get("/api/files").json()
     assert j == {"photos": ["SCN_004.jpg"], "refs": ["SCN-0004_ref.png"],
                  "jsons": ["SCN-0004_coords.json"]}
+
+
+def test_parse_args_defaults_and_overrides(tmp_path):
+    from alat_anotasi.server import parse_args
+    a = parse_args([])
+    assert a.port == 8765 and a.dataset == config.DATASET_ROOT
+    assert a.workspace == config.WORKSPACE and a.export_dir == config.EXPORT_DIR
+    assert a.no_browser is False
+    b = parse_args(["--no-browser", "--port", "9000", "--workspace", str(tmp_path),
+                    "--export-dir", str(tmp_path / "e")])
+    assert b.no_browser and b.port == 9000 and b.workspace == tmp_path
+    assert b.export_dir == tmp_path / "e"
+
+
+def test_export_dir_argument(tmp_path):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    c = TestClient(create_app(Store(tmp_path / "ws"), ds, FakeSegmenter,
+                              export_dir=tmp_path / "out"))
+    c.post("/api/process", json={})
+    wait_done(c)
+    c.post("/api/items/4/status", json={"status": "selesai"})
+    r = c.post("/api/export", json={"only_done": True}).json()
+    assert Path(r["path"]).parent == tmp_path / "out" and r["n_images"] == 1
+
+
+@pytest.mark.slow
+def test_e2e_script():
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, str(config.ROOT / "tools" / "e2e_check.py")],
+                       capture_output=True, text=True, timeout=1800)
+    assert r.returncode == 0, r.stdout + r.stderr
