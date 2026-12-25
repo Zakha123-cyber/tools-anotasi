@@ -30,7 +30,7 @@ Object.assign(Editor, {
     $("btn-undone").hidden = !done;
     $("btn-add").disabled = !editable;
     $("btn-editpoly").disabled = !editable;
-    $("btn-align").disabled = st.status === "pasangan_bermasalah" || !st.ref;
+    $("btn-align").disabled = st.status === "pasangan_bermasalah" || !st.json;
     this.renderMeta();
     this.renderNewClassOptions();
     this.renderSelected();
@@ -50,12 +50,17 @@ Object.assign(Editor, {
       parts.push(el("p", { text: `Sedang memproses foto ${Math.min(p.done + 1, p.total)} dari ${p.total}${p.current != null ? ` (ID ${p.current})` : ""}…` }));
     } else if (st.status === "belum_diproses") {
       parts.push(el("p", { text: "Foto ini belum diproses, jadi anotasi belum bisa diedit." }),
+        st.ref ? null : el("p", { text: "Foto ref tidak ada: penyelarasan otomatis tidak bisa dilakukan. Pakai Selaraskan manual dengan titik JSON." }),
         el("div", { class: "btn-row" },
           el("button", { type: "button", class: "primary", "data-act": "process", text: "Proses foto ini" }),
-          st.ref ? el("button", { type: "button", "data-act": "align", text: "Selaraskan manual" }) : null));
+          st.json ? el("button", { type: "button", "data-act": "align", text: "Selaraskan manual" }) : null));
     } else if (st.status === "pasangan_bermasalah") {
       kind = "error";
       parts.push(el("p", { text: `Pasangan file bermasalah (${st.flags.map(flagLabel).join(", ") || "tidak lengkap"}). Pilih ulang file di bawah, simpan, lalu proses.` }));
+    } else if (st.flags.includes("penyelarasan_meragukan") && !st.ref) {
+      parts.push(el("p", { text: "Foto ref tidak ada, jadi titik JSON belum dipindah ke foto. Klik Selaraskan manual, lalu bergantian klik satu titik JSON di kanvas kiri dan biji yang sama di foto (minimal 4 pasang, tersebar)." }),
+        el("div", { class: "btn-row" },
+          el("button", { type: "button", class: "primary", "data-act": "align", text: "Selaraskan manual" })));
     } else if (st.flags.includes("penyelarasan_meragukan")) {
       const reason = st.align && st.align.reason ? ` (${st.align.reason})` : "";
       parts.push(el("p", { text: `Penyelarasan meragukan${reason}. Cocokkan posisi titik dengan foto ref; jika meleset, pakai Selaraskan manual.` }),
@@ -218,9 +223,10 @@ Object.assign(Editor, {
     } else if (this.mode === "align") {
       const done = this.pairs.filter((q) => q.r && q.p).length;
       const last = this.pairs[this.pairs.length - 1];
-      let next = "klik satu titik di foto ref (kiri)";
-      if (last && last.r && !last.p) next = `klik titik yang sama di foto (kanan) untuk pasangan ${this.pairs.length}`;
-      else if (last && last.p && !last.r) next = `klik titik yang sama di foto ref untuk pasangan ${this.pairs.length}`;
+      const refName = this.refBlank ? "titik JSON di kanvas kiri" : "titik di foto ref (kiri)";
+      let next = `klik satu ${refName}`;
+      if (last && last.r && !last.p) next = `klik ${this.refBlank ? "biji" : "titik"} yang sama di foto (kanan) untuk pasangan ${this.pairs.length}`;
+      else if (last && last.p && !last.r) next = `klik ${this.refBlank ? "titik JSON yang sama di kanvas kiri" : "titik yang sama di foto ref"} untuk pasangan ${this.pairs.length}`;
       text.textContent = `Selaraskan manual: ${done} pasangan lengkap (minimal 4). Berikutnya: ${next}.`;
       const compute = btn("compute", "Hitung (Enter)", "primary");
       compute.disabled = done < 4;

@@ -18,6 +18,7 @@ const Editor = {
   mode: "normal", // normal | add | editpoly | align
   img: null, imgReady: false,
   refImg: null, refReady: false, refFor: null, pins: [],
+  refBlank: false, // tanpa foto ref: kanvas kosong seukuran `resolution` JSON berisi titik JSON
   showRef: false,
   needFit: false, needRefFit: false,
   editPoly: null, editPath: null, polyDirty: false,
@@ -95,7 +96,7 @@ const Editor = {
       this.sel = null;
       this.geom.clear();
       this.img = null; this.imgReady = false;
-      this.refFor = null; this.refReady = false; this.pins = [];
+      this.refFor = null; this.refReady = false; this.refBlank = false; this.pins = [];
       this.needFit = true; this.needRefFit = true;
       this.files = null;
       $("photo-loading").hidden = false;
@@ -178,15 +179,18 @@ const Editor = {
     const id = st.item_id;
     this.refFor = id;
     this.refReady = false;
+    this.refBlank = !st.ref;
     this.pins = [];
     this.needRefFit = true;
     const msg = $("ref-loading");
+    $("ref-label").textContent = st.ref ? "Foto ref (titik JSON asli)"
+      : "Foto ref tidak ada: titik JSON di kanvas kosong";
     if (st.json) {
       Api.get(`/api/items/${id}/pins`, { quiet: true, silent: true }).then((r) => {
         if (this.refFor === id) { this.pins = r || []; this.redraw(); }
       });
     }
-    if (!st.ref) { msg.hidden = false; msg.textContent = "Foto ref tidak ada"; this.refImg = null; return; }
+    if (!st.ref) { msg.hidden = true; this.refImg = null; this.redraw(); return; }
     msg.hidden = false;
     msg.textContent = "Memuat foto ref…";
     const img = new Image();
@@ -246,6 +250,7 @@ const Editor = {
     if (!this.st || !this.canLeave()) return;
     if (this.st.status !== "selesai") {
       if (!this.guardEditable()) return;
+      if (!this.confirmIncomplete()) return;
       const r = await this.mutate("POST", "/status", { status: "selesai" });
       if (!r) return;
     }
@@ -263,6 +268,25 @@ const Editor = {
       UI.info("Semua foto sudah selesai.");
       location.hash = "#/";
     }
+  },
+
+  // Anotasi tanpa polygon tidak ikut diekspor, dan titik JSON tanpa anotasi berarti biji cacat
+  // yang hilang dari ekspor: minta konfirmasi sebelum ditandai selesai.
+  confirmIncomplete() {
+    const st = this.st;
+    const noPoly = typeof st.n_no_polygon === "number" ? st.n_no_polygon
+      : st.annotations.filter((a) => !a.polygon).length;
+    const fromPins = st.annotations.filter((a) => a.source === "pin").length;
+    const nPins = typeof st.n_pins === "number" ? st.n_pins : null;
+    const missing = nPins !== null ? Math.max(0, nPins - fromPins) : 0;
+    if (!noPoly && !missing) return true;
+    const lines = ["Foto ini belum lengkap:"];
+    if (noPoly) lines.push(`• ${noPoly} anotasi tanpa polygon (tidak ikut diekspor)`);
+    if (missing) {
+      lines.push(`• ${missing} titik JSON tanpa anotasi di foto (${nPins} titik di JSON, ${fromPins} anotasi dari titik)`);
+    }
+    lines.push("", "Tetap tandai selesai?");
+    return window.confirm(lines.join("\n"));
   },
 
   async reopen() {
@@ -439,7 +463,7 @@ const Editor = {
       UI.showError("Pasangan file bermasalah, perbaiki pasangan dulu.");
       return;
     }
-    if (!this.st.ref) { UI.showError("Foto ref tidak ada, penyelarasan manual tidak bisa dilakukan."); return; }
+    if (!this.st.json) { UI.showError("File JSON tidak ada, penyelarasan manual tidak bisa dilakukan."); return; }
     if (!this.canLeave()) return;
     this.setShowRef(true);
     this.setMode("align");
@@ -657,7 +681,15 @@ const Editor = {
 
   refDown(e, sx, sy) {
     const [x, y] = this.rv.toImage(sx, sy);
-    if (this.mode === "align") { e.preventDefault(); this.addPairPoint("r", x, y); return; }
+    if (this.mode === "align") {
+      e.preventDefault();
+      if (!this.refBlank) { this.addPairPoint("r", x, y); return; }
+      // Tanpa foto ref hanya titik JSON yang bermakna: klik harus mengenai titik, lalu dikunci ke titik itu.
+      const p = this.hitPin(sx, sy);
+      if (p) this.addPairPoint("r", p.x, p.y);
+      else UI.info("Klik tepat pada salah satu titik JSON di kanvas kiri.");
+      return;
+    }
     const pin = this.hitPin(sx, sy);
     if (!pin) return;
     const aid = `p${pin.index}`;

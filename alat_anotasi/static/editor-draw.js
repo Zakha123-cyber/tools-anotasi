@@ -35,7 +35,7 @@ Object.assign(Editor, {
       if (r.ready()) {
         if (this.needRefFit && this.st) {
           const [w, h] = this.refDims();
-          if (r.fit(w, h) && this.refReady) this.needRefFit = false;
+          if (r.fit(w, h) && (this.refReady || this.refBlank)) this.needRefFit = false;
         }
         this.drawRef();
       }
@@ -199,7 +199,7 @@ Object.assign(Editor, {
     v.beginImage();
     const [W, H] = this.refDims();
     if (this.refReady) c.drawImage(this.refImg, 0, 0);
-    else { c.fillStyle = "#3a3b3f"; c.fillRect(0, 0, W, H); }
+    else { c.fillStyle = this.refBlank ? "#ecebe6" : "#3a3b3f"; c.fillRect(0, 0, W, H); }
     v.beginScreen();
     const selPin = this.pinFor(this.sel);
     const showNum = v.s >= 0.9;

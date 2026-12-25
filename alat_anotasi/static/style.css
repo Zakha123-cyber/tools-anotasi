@@ -157,6 +157,8 @@ body.in-editor #messages {
   padding: 10px 12px; margin-bottom: 12px;
 }
 .export-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.box.warn-box { border-color: #9a7428; background: #2f2a1e; }
+.export-warn { color: #ffd690; font-weight: 600; margin: 4px 0 0; }
 .progress { height: 6px; background: #34363b; border-radius: 3px; margin-top: 8px; overflow: hidden; }
 #process-bar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }

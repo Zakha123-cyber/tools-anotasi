@@ -58,6 +58,8 @@ const List = {
     it.n_annotations = st.annotations.length;
     it.n_flagged = st.annotations.filter((a) => a.flags.length).length;
     it.inliers = st.align ? st.align.n_inliers : null;
+    it.n_no_polygon = st.n_no_polygon;
+    it.n_pins = st.n_pins;
   },
 
   async show() {
@@ -165,8 +167,16 @@ const List = {
       : onlyDone
         ? "Tidak ada foto yang diekspor: belum ada foto berstatus Selesai."
         : "Tidak ada foto yang diekspor.";
+    const nSkip = r.n_skipped_annotations || 0, nMiss = r.n_missing_photos || 0;
+    const warns = [];
+    if (nSkip) warns.push(`${nSkip} anotasi tanpa polygon dilewati (tidak ikut diekspor).`);
+    if (nMiss) warns.push(`${nMiss} foto dilewati karena file fotonya tidak ditemukan.`);
+    if (warns.length) warns.push("Rinciannya ada di export_report.txt di folder ekspor.");
+    box.className = `box${warns.length ? " warn-box" : ""}`;
+    box.setAttribute("role", warns.length ? "alert" : "status");
     box.replaceChildren(el("div", { class: "export-row" },
       el("div", {}, el("div", { text: summary }),
+        ...warns.map((w) => el("p", { class: "export-warn", text: w })),
         el("div", { class: "small" }, "Lokasi: ", el("code", { class: "path", text: r.path }))),
       close));
     box.hidden = false;
