@@ -54,12 +54,19 @@ def run(c: httpx.Client, ds: Path, exp: Path) -> None:
     check("4 foto", len(items) == 4, str(sorted(items)))
     got = {k: v["n_annotations"] for k, v in items.items()}
     check("jumlah anotasi 31/53/95/108", got == EXPECTED, str(got))
+    bg = {k: sum("titik_di_latar" in a["flags"] for a in c.get(f"/api/items/{k}").json()["annotations"])
+          for k in items}
+    check("tidak ada titik_di_latar pada pin asli", not any(bg.values()), str(bg))
+    check("n_pins = jumlah anotasi", all(v["n_pins"] == v["n_annotations"] for v in items.values()),
+          str({k: v["n_pins"] for k, v in items.items()}))
     r = c.post("/api/items/4/status", json={"status": "selesai"})
     check("SCN-0004 ditandai selesai", r.status_code == 200 and r.json()["status"] == "selesai")
     r = c.post("/api/export", json={"only_done": True}).json()
     out = Path(r["path"])
     check("ekspor ke folder sementara", exp in out.parents, str(out))
     check("ekspor: 1 image, 31 anotasi", (r["n_images"], r["n_annotations"]) == (1, 31), str(r))
+    check("ekspor: tidak ada anotasi/foto dilewati",
+          (r["n_skipped_annotations"], r["n_missing_photos"]) == (0, 0), str(r))
     coco = json.loads((out / "train" / "_annotations.coco.json").read_text(encoding="utf-8"))
     check("train/_annotations.coco.json: 1 image, 31 anotasi",
           (len(coco["images"]), len(coco["annotations"])) == (1, 31))
@@ -103,6 +110,7 @@ def main() -> int:
                     time.sleep(0.5)
                 if ready:
                     check("server hidup", True, f"port {port}")
+                    check("server menulis .server.lock", (ws / ".server.lock").is_file())
                     run(c, ds, exp)
                 else:
                     tail = log.read_text(errors="replace")[-800:] if log.exists() else ""
