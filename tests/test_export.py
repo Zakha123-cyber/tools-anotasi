@@ -1,0 +1,123 @@
+import json
+
+from alat_anotasi.export import export_coco
+from alat_anotasi.store import Annotation, ItemState, Store
+
+SQUARE = [10, 10, 50, 10, 50, 50, 10, 50]
+
+
+def make_state(tmp_path, item_id, split="Train", status="selesai", anns=None,
+               photo=True, name=None):
+    name = name or f"SCN_{item_id:03d}.jpg"
+    p = tmp_path / "src" / name
+    p.parent.mkdir(exist_ok=True)
+    if photo:
+        p.write_bytes(b"fakejpg")
+    if anns is None:
+        anns = [Annotation(aid="a1", class_name="Biji", code="B", point=[1, 1], polygon=SQUARE)]
+    return ItemState(item_id=item_id, photo=str(p), ref=None, json=None,
+                     meta={"rekomendasi_split": split}, photo_size=[100, 80], align=None,
+                     annotations=anns, status=status, flags=[], updated_at="")
+
+
+def make_store(tmp_path, *states):
+    store = Store(tmp_path / "ws")
+    for s in states:
+        store.save(s)
+    return store
+
+
+def load(out, split):
+    return json.loads((out / split / "_annotations.coco.json").read_text(encoding="utf-8"))
+
+
+def test_only_done_exported(tmp_path):
+    store = make_store(tmp_path, make_state(tmp_path, 1),
+                       make_state(tmp_path, 2, status="belum_dicek"))
+    out = export_coco(store, tmp_path / "out")
+    coco = load(out, "train")
+    assert len(coco["images"]) == 1
+    assert (out / "train" / "SCN_001.jpg").exists()
+    assert not (out / "train" / "SCN_002.jpg").exists()
+
+
+def test_only_done_false_includes_all(tmp_path):
+    store = make_store(tmp_path, make_state(tmp_path, 1),
+                       make_state(tmp_path, 2, status="belum_dicek"))
+    out = export_coco(store, tmp_path / "out", only_done=False)
+    assert len(load(out, "train")["images"]) == 2
+
+
+def test_split_mapping_and_shared_categories(tmp_path):
+    a = make_state(tmp_path, 1, "Train")
+    b = make_state(tmp_path, 2, "Validation", anns=[
+        Annotation(aid="a1", class_name="Cacat", code="C", point=[1, 1], polygon=SQUARE)])
+    c = make_state(tmp_path, 3, "TEST")
+    out = export_coco(make_store(tmp_path, a, b, c), tmp_path / "out", only_done=False)
+    assert (out / "valid" / "_annotations.coco.json").exists()
+    assert (out / "test" / "_annotations.coco.json").exists()
+    cats = [load(out, s)["categories"] for s in ("train", "valid", "test")]
+    assert cats[0] == cats[1] == cats[2]
+    assert [c["name"] for c in cats[0]] == ["Biji", "Cacat"]
+    assert [c["id"] for c in cats[0]] == [1, 2]
+
+
+def test_empty_split_has_no_folder_json(tmp_path):
+    out = export_coco(make_store(tmp_path, make_state(tmp_path, 1)), tmp_path / "out")
+    assert not (out / "valid").exists() or not (out / "valid" / "_annotations.coco.json").exists()
+
+
+def test_unknown_split_goes_to_train_with_warning(tmp_path):
+    store = make_store(tmp_path, make_state(tmp_path, 1, "Aneh"))
+    out = export_coco(store, tmp_path / "out")
+    assert len(load(out, "train")["images"]) == 1
+    assert "Aneh" in (out / "export_report.txt").read_text(encoding="utf-8")
+
+
+def test_bbox_area_from_polygon_in_photo_frame(tmp_path):
+    out = export_coco(make_store(tmp_path, make_state(tmp_path, 1)), tmp_path / "out")
+    coco = load(out, "train")
+    ann = coco["annotations"][0]
+    assert ann["bbox"] == [10, 10, 40, 40] and ann["area"] == 1600
+    assert ann["segmentation"] == [SQUARE] and ann["iscrowd"] == 0
+    assert ann["id"] == 1 and ann["image_id"] == coco["images"][0]["id"] == 1
+    img = coco["images"][0]
+    assert (img["width"], img["height"], img["file_name"]) == (100, 80, "SCN_001.jpg")
+
+
+def test_annotation_without_polygon_skipped_and_reported(tmp_path):
+    anns = [Annotation(aid="a1", class_name="Biji", code="B", point=[1, 1], polygon=SQUARE),
+            Annotation(aid="a2", class_name="Biji", code="B", point=[1, 1], polygon=None)]
+    out = export_coco(make_store(tmp_path, make_state(tmp_path, 7, anns=anns)), tmp_path / "out")
+    assert len(load(out, "train")["annotations"]) == 1
+    report = (out / "export_report.txt").read_text(encoding="utf-8")
+    assert "7" in report and "a2" in report
+
+
+def test_image_without_annotations_still_exported(tmp_path):
+    out = export_coco(make_store(tmp_path, make_state(tmp_path, 1, anns=[])), tmp_path / "out")
+    coco = load(out, "train")
+    assert len(coco["images"]) == 1 and coco["annotations"] == []
+
+
+def test_missing_photo_skipped_and_reported(tmp_path):
+    store = make_store(tmp_path, make_state(tmp_path, 1), make_state(tmp_path, 2, photo=False))
+    out = export_coco(store, tmp_path / "out")
+    assert len(load(out, "train")["images"]) == 1
+    assert "SCN_002.jpg" in (out / "export_report.txt").read_text(encoding="utf-8")
+
+
+def test_source_photo_untouched_and_unique_folder(tmp_path):
+    st = make_state(tmp_path, 1)
+    store = make_store(tmp_path, st)
+    o1 = export_coco(store, tmp_path / "out")
+    o2 = export_coco(store, tmp_path / "out")
+    assert o1 != o2 and o1.parent == o2.parent
+    from pathlib import Path
+    assert Path(st.photo).read_bytes() == b"fakejpg"
+
+
+def test_report_counts(tmp_path):
+    out = export_coco(make_store(tmp_path, make_state(tmp_path, 1)), tmp_path / "out")
+    report = (out / "export_report.txt").read_text(encoding="utf-8")
+    assert "train: 1 gambar, 1 anotasi" in report
