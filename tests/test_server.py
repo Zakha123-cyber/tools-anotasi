@@ -19,6 +19,9 @@ def true_pairs():
     return out
 
 
+HOSTS = ["testserver"]
+
+
 def wait_done(c):
     for _ in range(200):
         j = c.get("/api/process").json()
@@ -32,7 +35,7 @@ def make(tmp_path, blank=False, process=True):
     ds = tmp_path / "ds"
     build_triplet(ds, INSIDE_PINS, blank_ref=blank)
     store = Store(tmp_path / "ws")
-    app = create_app(store, ds, FakeSegmenter)
+    app = create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS)
     c = TestClient(app)
     if process:
         assert c.post("/api/process", json={}).json()["started"] is True
@@ -58,7 +61,7 @@ def test_root_and_static(client):
 def test_startup_creates_state_without_overwriting(tmp_path):
     c, store, ds = make(tmp_path)
     assert len(store.load(4).annotations) == 3
-    c2 = TestClient(create_app(store, ds, FakeSegmenter))
+    c2 = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
     assert len(store.load(4).annotations) == 3
     assert c2.get("/api/items").json()[0]["n_annotations"] == 3
 
@@ -69,9 +72,11 @@ def test_list_and_get(client):
     it = items[0]
     assert it["item_id"] == 4 and it["uid"] == "SCN-0004" and it["status"] == "belum_dicek"
     assert {"flags", "n_annotations", "n_flagged", "tray_group_id", "step_in_tray",
-            "split", "inliers"} <= set(it)
+            "split", "inliers", "n_pins", "n_no_polygon"} <= set(it)
+    assert it["n_pins"] == 3 and it["n_no_polygon"] == 0
     r = client.get("/api/items/4").json()
     assert len(r["annotations"]) == 3
+    assert r["n_pins"] == 3 and r["n_no_polygon"] == 0
     assert r["classes"] == [{"class_name": "Biji", "code": "B"}]
     assert client.get("/api/items/99").status_code == 404
     assert client.get("/api/items/4/photo").status_code == 200
@@ -153,7 +158,8 @@ def test_status_only_allowed_values(client):
 
 def test_pair_validation_and_rebuild(client, tmp_path):
     ds = tmp_path / "ds"
-    for bad in ("../x.png", "a/b.png", "a\\b.png", "tidak_ada.png"):
+    for bad in ("../x.png", "a/b.png", "a\\b.png", "tidak_ada.png", "C:x.png", "x.png:ads",
+                "C:SCN-0004_ref.png", "SCN-0004_ref.png:ads", "..", "."):
         assert client.post("/api/items/4/pair", json={"ref": bad}).status_code == 400
     ref_name = next((ds / config.REF_DIR).iterdir()).name
     r = client.post("/api/items/4/pair", json={"ref": ref_name})
@@ -168,12 +174,13 @@ def test_export_endpoint(client, tmp_path, monkeypatch):
     assert r.status_code == 200
     j = r.json()
     assert j["n_images"] == 1 and j["n_annotations"] == 3 and Path(j["path"]).is_dir()
+    assert j["n_skipped_annotations"] == 0 and j["n_missing_photos"] == 0
 
 
 def test_mutation_persists_after_new_app(tmp_path):
     c, store, ds = make(tmp_path)
     c.post("/api/items/4/annotations/p1/point", json={"x": 1000, "y": 1000})
-    c2 = TestClient(create_app(store, ds, FakeSegmenter))
+    c2 = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
     a = next(a for a in c2.get("/api/items/4").json()["annotations"] if a["aid"] == "p1")
     assert a["point"] == [1000, 1000]
 
@@ -188,7 +195,7 @@ def test_process_second_post_and_errors(tmp_path):
             time.sleep(0.3)
             raise RuntimeError("meledak")
 
-    c = TestClient(create_app(store, ds, Slow))
+    c = TestClient(create_app(store, ds, Slow, allowed_hosts=HOSTS))
     assert c.post("/api/process", json={}).json() == {"started": True}
     assert c.post("/api/process", json={}).json() == {"started": False}
     j = wait_done(c)
@@ -264,7 +271,7 @@ def test_export_dir_argument(tmp_path):
     ds = tmp_path / "ds"
     build_triplet(ds, INSIDE_PINS)
     c = TestClient(create_app(Store(tmp_path / "ws"), ds, FakeSegmenter,
-                              export_dir=tmp_path / "out"))
+                              export_dir=tmp_path / "out", allowed_hosts=HOSTS))
     c.post("/api/process", json={})
     wait_done(c)
     c.post("/api/items/4/status", json={"status": "selesai"})
@@ -279,3 +286,198 @@ def test_e2e_script():
     r = subprocess.run([sys.executable, str(config.ROOT / "tools" / "e2e_check.py")],
                        capture_output=True, text=True, timeout=1800)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _write_json(ds, name, text):
+    (ds / config.JSON_DIR / name).write_text(text, encoding="utf-8")
+
+
+def test_server_starts_with_bad_jsons(tmp_path):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    for i, text in ((5, '{"uid":5,"resolution":{"width":10,"height":10},"pinpoints":[]}'),
+                    (6, '{"uid":"SCN-0006","resolution":{"width":10,"height":10},"pinpoints":null}'),
+                    (7, '[1, 2]')):
+        build_triplet(ds, INSIDE_PINS, item_id=i)
+        _write_json(ds, f"SCN-{i:04d}_coords.json", text)
+    store = Store(tmp_path / "ws")
+    c = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    items = {it["item_id"]: it for it in c.get("/api/items").json()}
+    assert items[4]["status"] == "belum_diproses" and items[4]["flags"] == []
+    for i in (5, 6, 7):
+        assert items[i]["status"] == "pasangan_bermasalah" and items[i]["flags"] == ["json_rusak"]
+        assert items[i]["n_pins"] is None
+        assert c.get(f"/api/items/{i}/pins").status_code == 404
+    assert c.get("/api/items/4").json()["classes"] == [{"class_name": "Biji", "code": "B"}]
+    assert c.post("/api/process", json={}).json()["started"] is True
+    j = wait_done(c)
+    assert j["total"] == 1 and not j["errors"]
+
+
+def test_start_process_resets_running_on_failure(tmp_path, monkeypatch):
+    import alat_anotasi.server as server
+    c, store, ds = make(tmp_path, process=False)
+    c = TestClient(c.app, raise_server_exceptions=False)
+
+    def boom(root):
+        raise RuntimeError("scan gagal")
+
+    monkeypatch.setattr(server, "scan_dataset", boom)
+    assert c.post("/api/process", json={}).status_code == 500
+    assert c.get("/api/process").json()["running"] is False
+    monkeypatch.undo()
+    assert c.post("/api/process", json={}).json()["started"] is True
+    wait_done(c)
+
+
+def test_pair_mismatched_uid_becomes_uid_diabaikan(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    other = ('{"uid":"SCN-0449","resolution":{"width":1408,"height":1408},"pinpoints":'
+             '[{"index":1,"class_name":"Biji","code":"B","x_px":300,"y_px":300}]}')
+    _write_json(ds, "lain_coords.json", other)
+    r = c.post("/api/items/4/pair", json={"json": "lain_coords.json"})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["flags"] == ["uid_diabaikan"] and j["status"] == "belum_diproses"
+    assert c.post("/api/process", json={"ids": [4]}).json()["started"] is True
+    wait_done(c)
+    st = c.get("/api/items/4").json()
+    assert len(st["annotations"]) == 1 and st["status"] == "belum_dicek"
+    assert st["flags"] == ["uid_diabaikan"]
+
+
+def test_pair_clears_uid_tidak_cocok_from_scan(tmp_path):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    text = (ds / config.JSON_DIR / "SCN-0004_coords.json").read_text(encoding="utf-8")
+    _write_json(ds, "SCN-0004_coords.json", text.replace("SCN-0004", "SCN-0449"))
+    store = Store(tmp_path / "ws")
+    c = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    st = c.get("/api/items/4").json()
+    assert st["status"] == "pasangan_bermasalah" and st["flags"] == ["uid_tidak_cocok"]
+    r = c.post("/api/items/4/pair", json={"json": "SCN-0004_coords.json"}).json()
+    assert r["status"] == "belum_diproses" and r["flags"] == ["uid_diabaikan"]
+
+
+def test_pair_corrupt_json_flags_json_rusak(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    _write_json(ds, "rusak.json", '{"uid": ')
+    r = c.post("/api/items/4/pair", json={"json": "rusak.json"})
+    assert r.status_code == 200
+    assert r.json()["status"] == "pasangan_bermasalah" and r.json()["flags"] == ["json_rusak"]
+
+
+def test_missing_ref_flow(tmp_path):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    next((ds / config.REF_DIR).iterdir()).unlink()
+    store = Store(tmp_path / "ws")
+    c = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    st = c.get("/api/items/4").json()
+    assert st["status"] == "belum_diproses" and st["flags"] == ["ref_tidak_ada"]
+    assert c.post("/api/process", json={}).json()["started"] is True
+    wait_done(c)
+    st = c.get("/api/items/4").json()
+    assert st["status"] == "perlu_perhatian" and "penyelarasan_meragukan" in st["flags"]
+    assert st["annotations"] == [] and st["n_pins"] == 3
+    r = c.post("/api/items/4/align/manual", json={"pairs": true_pairs()})
+    assert r.status_code == 200
+    st = r.json()
+    assert [a["aid"] for a in st["annotations"]] == ["p1", "p2", "p3"]
+    assert st["align"]["method"] == "manual" and "penyelarasan_meragukan" not in st["flags"]
+
+
+def test_old_state_blocked_only_by_ref_is_unblocked_on_start(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    st = store.load(4)
+    st.status, st.flags = "pasangan_bermasalah", ["ref_tidak_ada"]
+    store.save(st)
+    c2 = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    assert c2.get("/api/items/4").json()["status"] == "belum_diproses"
+
+
+def test_n_no_polygon_and_n_pins(client):
+    r = client.post("/api/items/4/annotations/p1/point", json={"x": 5000, "y": 5000}).json()
+    assert r["n_no_polygon"] == 1 and r["n_pins"] == 3
+    r = client.delete("/api/items/4/annotations/p2").json()
+    assert r["n_pins"] == 3 and sum(a["source"] == "pin" for a in r["annotations"]) == 2
+    it = client.get("/api/items").json()[0]
+    assert it["n_no_polygon"] == 1 and it["n_pins"] == 3
+
+
+def test_export_reports_skipped_and_missing(tmp_path):
+    c, store, ds = make(tmp_path)
+    c = TestClient(create_app(store, ds, FakeSegmenter, export_dir=tmp_path / "out",
+                              allowed_hosts=HOSTS))
+    c.post("/api/items/4/annotations/p1/point", json={"x": 5000, "y": 5000})
+    c.post("/api/items/4/status", json={"status": "selesai"})
+    j = c.post("/api/export", json={"only_done": True}).json()
+    assert j["n_images"] == 1 and j["n_annotations"] == 2
+    assert j["n_skipped_annotations"] == 1 and j["n_missing_photos"] == 0
+    st = store.load(4)
+    st.photo = str(tmp_path / "hilang.jpg")
+    store.save(st)
+    j = c.post("/api/export", json={"only_done": True}).json()
+    assert j["n_images"] == 0 and j["n_missing_photos"] == 1
+
+
+def test_batch_lock_blocks_mutations(tmp_path):
+    from alat_anotasi import locks
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    store = Store(tmp_path / "ws")
+    alive = {"v": False}
+    c = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS,
+                              pid_alive=lambda pid: alive["v"] and pid == 777))
+    c.post("/api/process", json={})
+    wait_done(c)
+    (tmp_path / "ws" / locks.BATCH_LOCK).write_text("777", encoding="ascii")
+    alive["v"] = True
+    calls = [
+        lambda: c.post("/api/process", json={}),
+        lambda: c.post("/api/items/4/annotations", json={"x": 5, "y": 5, "class_name": "Biji"}),
+        lambda: c.post("/api/items/4/annotations/p1/point", json={"x": 5, "y": 5}),
+        lambda: c.post("/api/items/4/annotations/p1/refine", json={"pos": [[1, 1]]}),
+        lambda: c.patch("/api/items/4/annotations/p1", json={"class_name": "Biji"}),
+        lambda: c.delete("/api/items/4/annotations/p1"),
+        lambda: c.post("/api/items/4/align/manual", json={"pairs": true_pairs()}),
+        lambda: c.post("/api/items/4/pair", json={"ref": "SCN-0004_ref.png"}),
+        lambda: c.post("/api/items/4/status", json={"status": "selesai"}),
+    ]
+    before = store.load(4)
+    for call in calls:
+        r = call()
+        assert r.status_code == 409 and "Batch terminal sedang berjalan" in r.json()["detail"]
+    assert store.load(4) == before
+    assert c.get("/api/items/4").status_code == 200
+    alive["v"] = False  # kunci basi (PID mati) dianggap tidak ada
+    assert c.post("/api/items/4/status", json={"status": "selesai"}).status_code == 200
+
+
+def test_trusted_hosts(tmp_path):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    app = create_app(Store(tmp_path / "ws"), ds, FakeSegmenter)
+    assert TestClient(app).get("/api/items").status_code == 400
+    assert TestClient(app, base_url="http://evil.example:8765").get("/api/items").status_code == 400
+    assert TestClient(app, base_url="http://127.0.0.1:8765").get("/api/items").status_code == 200
+    assert TestClient(app, base_url="http://localhost:9999").get("/api/items").status_code == 200
+
+
+def test_main_holds_server_lock(tmp_path, monkeypatch):
+    import os
+
+    import uvicorn
+
+    import alat_anotasi.segment as segment
+    from alat_anotasi import locks, server
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    ws = tmp_path / "ws"
+    seen = []
+    monkeypatch.setattr(segment, "SamSegmenter", FakeSegmenter)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.append(locks.read_pid(ws / locks.SERVER_LOCK)))
+    assert server.main(["--no-browser", "--dataset", str(ds), "--workspace", str(ws),
+                        "--export-dir", str(tmp_path / "out")]) == 0
+    assert seen == [os.getpid()]
+    assert not (ws / locks.SERVER_LOCK).exists()

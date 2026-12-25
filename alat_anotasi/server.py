@@ -3,24 +3,27 @@ import json
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import config
+from . import config, locks
 from .align import homography_from_pairs
+from .console import safe_console
 from .export import export_coco
-from .pairing import Triplet, extract_id, scan_dataset
-from .pinfile import load_pinfile
-from .pipeline import (_recompute_flags, compute_status, init_state, process_item,
-                       resegment)
+from .pairing import Triplet, check_triplet, scan_dataset
+from .pinfile import PinFileError, load_pinfile
+from .pipeline import (_recompute_flags, compute_status, init_state, needs_processing,
+                       process_item, resegment, unblock_if_possible)
 from .segment import Segmenter
 from .store import Annotation, ItemState, Store
 
 STATIC = Path(__file__).resolve().parent / "static"
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
 class Point(BaseModel):
@@ -76,19 +79,26 @@ def _collect_classes(triplets: list[Triplet]) -> list[dict]:
         try:
             for p in load_pinfile(t.json).pins:
                 seen[(p.class_name, p.code)] = None
-        except (ValueError, KeyError, OSError):
+        except (PinFileError, OSError):
             continue
     return [{"class_name": n, "code": c} for n, c in sorted(seen)]
 
 
 def _safe_name(name: str) -> bool:
-    return bool(name) and name not in (".", "..") and not any(s in name for s in ("/", "\\", ".."))
+    # ":" menolak nama relatif-drive Windows (C:x.png) dan alternate data stream (x.png:ads).
+    return bool(name) and name not in (".", "..") and not any(
+        s in name for s in ("/", "\\", "..", ":"))
 
 
 def create_app(store: Store, dataset_root: Path,
                segmenter_factory: Callable[[], Segmenter],
-               export_dir: Path | None = None) -> FastAPI:
+               export_dir: Path | None = None,
+               allowed_hosts: Sequence[str] = LOCAL_HOSTS,
+               pid_alive: Callable[[int], bool] = locks.pid_alive) -> FastAPI:
+    """allowed_hosts: nilai header Host yang diterima (port diabaikan); tes memakai "testserver".
+    pid_alive: cek PID untuk kunci batch terminal (bisa diganti di tes)."""
     app = FastAPI(title="Alat Anotasi")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
     export_root = Path(export_dir) if export_dir is not None else None
     dataset_root = Path(dataset_root)
     lock = threading.RLock()
@@ -96,6 +106,35 @@ def create_app(store: Store, dataset_root: Path,
     seg_holder: list[Segmenter] = []
     classes: list[dict] = []
     progress = {"running": False, "done": 0, "total": 0, "current": None, "errors": []}
+    batch_lock = store.root / locks.BATCH_LOCK
+    pin_cache: dict[str, tuple] = {}
+
+    def guard_batch() -> None:
+        pid = locks.active_pid(batch_lock, pid_alive)
+        if pid is not None:
+            raise HTTPException(409, f"Batch terminal sedang berjalan (PID {pid}). Perubahan tidak bisa "
+                                     "disimpan sampai batch selesai; tunggu, lalu muat ulang halaman.")
+
+    def n_pins(st: ItemState) -> int | None:
+        if not st.json:
+            return None
+        try:
+            fs = Path(st.json).stat()
+        except OSError:
+            return None
+        key = (fs.st_mtime_ns, fs.st_size)
+        hit = pin_cache.get(st.json)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        try:
+            n = len(load_pinfile(Path(st.json)).pins)
+        except (PinFileError, OSError):
+            n = None
+        pin_cache[st.json] = (key, n)
+        return n
+
+    def n_no_polygon(st: ItemState) -> int:
+        return sum(1 for a in st.annotations if not a.polygon)
 
     def segmenter() -> Segmenter:
         with lock:
@@ -107,8 +146,11 @@ def create_app(store: Store, dataset_root: Path,
         with lock:
             triplets = scan_dataset(dataset_root)
             for t in triplets:
-                if store.load(t.item_id) is None:
+                st = store.load(t.item_id)
+                if st is None:
                     store.save(init_state(t))
+                elif unblock_if_possible(st):
+                    store.save(st)
             classes[:] = _collect_classes(triplets)
 
     rescan()
@@ -147,6 +189,8 @@ def create_app(store: Store, dataset_root: Path,
     def view(st: ItemState) -> dict:
         d = asdict(st)
         d["classes"] = list(classes)
+        d["n_pins"] = n_pins(st)
+        d["n_no_polygon"] = n_no_polygon(st)
         return d
 
     def code_for(class_name: str) -> str:
@@ -171,6 +215,7 @@ def create_app(store: Store, dataset_root: Path,
                 "step_in_tray": st.meta.get("step_in_tray"),
                 "split": st.meta.get("rekomendasi_split"),
                 "inliers": (st.align or {}).get("n_inliers"),
+                "n_pins": n_pins(st), "n_no_polygon": n_no_polygon(st),
             })
         return out
 
@@ -199,7 +244,7 @@ def create_app(store: Store, dataset_root: Path,
             raise HTTPException(404, "File JSON tidak ada")
         try:
             pins = load_pinfile(Path(st.json)).pins
-        except (ValueError, KeyError, OSError):
+        except (PinFileError, OSError):
             raise HTTPException(404, "File JSON tidak terbaca")
         return [{"index": p.index, "class_name": p.class_name, "code": p.code,
                  "x": p.x, "y": p.y} for p in pins]
@@ -215,6 +260,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.post("/api/items/{item_id}/annotations/{aid}/point")
     def move_point(item_id: int, aid: str, body: Point):
         with lock:
+            guard_batch()
             st = get_editable(item_id)
             a = find_ann(st, aid)
             a.point = [body.x, body.y]
@@ -226,6 +272,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.post("/api/items/{item_id}/annotations/{aid}/refine")
     def refine(item_id: int, aid: str, body: Refine):
         with lock:
+            guard_batch()
             st = get_editable(item_id)
             a = find_ann(st, aid)
             a.pos_extra += [list(p) for p in body.pos]
@@ -239,6 +286,7 @@ def create_app(store: Store, dataset_root: Path,
         if (body.class_name is None) == (body.polygon is None):
             raise HTTPException(400, "Isi salah satu: class_name atau polygon")
         with lock:
+            guard_batch()
             st = get_editable(item_id)
             a = find_ann(st, aid)
             if body.class_name is not None:
@@ -254,6 +302,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.delete("/api/items/{item_id}/annotations/{aid}")
     def delete_ann(item_id: int, aid: str):
         with lock:
+            guard_batch()
             st = get_editable(item_id)
             find_ann(st, aid)
             st.annotations = [a for a in st.annotations if a.aid != aid]
@@ -264,6 +313,7 @@ def create_app(store: Store, dataset_root: Path,
     def add_ann(item_id: int, body: NewAnn):
         code = code_for(body.class_name)
         with lock:
+            guard_batch()
             st = get_editable(item_id)
             nums = [int(a.aid[1:]) for a in st.annotations
                     if a.aid.startswith("m") and a.aid[1:].isdigit()]
@@ -282,6 +332,7 @@ def create_app(store: Store, dataset_root: Path,
         if not res.ok:
             raise HTTPException(400, res.reason or "Penyelarasan manual gagal")
         with lock:
+            guard_batch()
             st = get_state(item_id)
             if st.status == "pasangan_bermasalah":
                 raise HTTPException(400, "Pasangan file bermasalah, perbaiki pasangan dulu")
@@ -295,6 +346,7 @@ def create_app(store: Store, dataset_root: Path,
                "json": (body.json_, config.JSON_DIR)}
         chosen: dict[str, Path | None] = {}
         with lock:
+            guard_batch()
             st = get_state(item_id)
             old = {"photo": st.photo, "ref": st.ref, "json": st.json}
             for key, (name, folder) in raw.items():
@@ -303,23 +355,21 @@ def create_app(store: Store, dataset_root: Path,
                     continue
                 if not _safe_name(name):
                     raise HTTPException(400, f"Nama file tidak valid: {name}")
-                p = dataset_root / folder / name
+                base = dataset_root / folder
+                p = base / name
+                try:
+                    inside = p.resolve().parent == base.resolve()
+                except OSError:
+                    inside = False
+                if not inside:
+                    raise HTTPException(400, f"Nama file tidak valid: {name}")
                 if not p.is_file():
                     raise HTTPException(400, f"File tidak ada: {name}")
                 chosen[key] = p
-            t = Triplet(item_id, chosen["photo"], chosen["ref"], chosen["json"])
-            if t.photo is None:
-                t.flags.append("foto_tidak_ada")
-            if t.ref is None:
-                t.flags.append("ref_tidak_ada")
-            if t.json is None:
-                t.flags.append("json_tidak_ada")
-            else:
-                try:
-                    if extract_id(load_pinfile(t.json).uid) != item_id:
-                        t.flags.append("uid_tidak_cocok")
-                except (ValueError, KeyError, OSError):
-                    t.flags.append("uid_tidak_cocok")
+            # Pilihan eksplisit pengguna: UID berbeda menjadi `uid_diabaikan` (tidak memblokir);
+            # JSON rusak menjadi `json_rusak` (memblokir).
+            t = check_triplet(Triplet(item_id, chosen["photo"], chosen["ref"], chosen["json"]),
+                              manual=True)
             new = init_state(t)
             store.save(new)
             return view(new)
@@ -329,6 +379,7 @@ def create_app(store: Store, dataset_root: Path,
         if body.status not in ("selesai", "belum_dicek"):
             raise HTTPException(400, "Status hanya boleh 'selesai' atau 'belum_dicek'")
         with lock:
+            guard_batch()
             st = get_state(item_id)
             if st.status in ("pasangan_bermasalah", "belum_diproses"):
                 raise HTTPException(400, "Foto belum bisa ditandai: belum diproses atau pasangan bermasalah")
@@ -343,7 +394,7 @@ def create_app(store: Store, dataset_root: Path,
                 try:
                     with lock:
                         st = store.load(item_id)
-                        if st is not None and st.status not in ("selesai", "pasangan_bermasalah"):
+                        if st is not None and needs_processing(st, force):
                             process_item(st, segmenter(), force=force)
                             store.save(st)
                 except Exception as e:  # satu foto gagal tidak boleh menghentikan batch
@@ -359,19 +410,23 @@ def create_app(store: Store, dataset_root: Path,
         with start_lock:
             if progress["running"]:
                 return {"started": False}
+            guard_batch()
             progress["running"] = True
-        with lock:
-            rescan()
-            wanted = set(body.ids) if body.ids is not None else None
-            ids = []
-            for st in sorted(store.all(), key=lambda s: s.item_id):
-                if wanted is not None and st.item_id not in wanted:
-                    continue
-                if st.status == "belum_diproses" or (
-                        body.force and st.status not in ("selesai", "pasangan_bermasalah")):
-                    ids.append(st.item_id)
-            progress.update(running=True, done=0, total=len(ids), current=None, errors=[])
-        threading.Thread(target=run_batch, args=(ids, body.force), daemon=True).start()
+        try:
+            with lock:
+                rescan()
+                wanted = set(body.ids) if body.ids is not None else None
+                ids = []
+                for st in sorted(store.all(), key=lambda s: s.item_id):
+                    if wanted is not None and st.item_id not in wanted:
+                        continue
+                    if needs_processing(st, body.force):
+                        ids.append(st.item_id)
+                progress.update(running=True, done=0, total=len(ids), current=None, errors=[])
+            threading.Thread(target=run_batch, args=(ids, body.force), daemon=True).start()
+        except BaseException:
+            progress["running"] = False
+            raise
         return {"started": True}
 
     @app.get("/api/process")
@@ -380,14 +435,18 @@ def create_app(store: Store, dataset_root: Path,
 
     @app.post("/api/export")
     def do_export(body: ExportBody):
+        stats: dict = {}
         with lock:
-            out = export_coco(store, export_root or config.EXPORT_DIR, only_done=body.only_done)
+            out = export_coco(store, export_root or config.EXPORT_DIR, only_done=body.only_done,
+                              stats=stats)
         n_img = n_ann = 0
         for f in Path(out).glob("*/_annotations.coco.json"):
             d = json.loads(f.read_text(encoding="utf-8"))
             n_img += len(d.get("images", []))
             n_ann += len(d.get("annotations", []))
-        return {"path": str(out), "n_images": n_img, "n_annotations": n_ann}
+        return {"path": str(out), "n_images": n_img, "n_annotations": n_ann,
+                "n_skipped_annotations": stats.get("n_skipped_annotations", 0),
+                "n_missing_photos": stats.get("n_missing_photos", 0)}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
@@ -408,15 +467,22 @@ def main(argv=None) -> int:
 
     import uvicorn
 
+    safe_console()
     args = parse_args(argv)
     from .segment import SamSegmenter
-    app = create_app(Store(args.workspace), args.dataset, SamSegmenter,
-                     export_dir=args.export_dir)
-    url = f"http://127.0.0.1:{args.port}"
-    if not args.no_browser:
-        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
-    print(f"Alat Anotasi berjalan di {url} (Ctrl+C untuk berhenti)", flush=True)
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    # Kunci server: batch terminal menolak berjalan selama server ini hidup.
+    server_lock = Path(args.workspace) / locks.SERVER_LOCK
+    locks.acquire(server_lock)
+    try:
+        app = create_app(Store(args.workspace), args.dataset, SamSegmenter,
+                         export_dir=args.export_dir)
+        url = f"http://127.0.0.1:{args.port}"
+        if not args.no_browser:
+            threading.Timer(1.5, webbrowser.open, args=(url,)).start()
+        print(f"Alat Anotasi berjalan di {url} (Ctrl+C untuk berhenti)", flush=True)
+        uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    finally:
+        locks.release(server_lock)
     return 0
 
 
