@@ -647,3 +647,40 @@ def test_process_force_skips_sudah_diekspor(tmp_path):
 def test_items_list_shows_sudah_diekspor(tmp_path):
     c, store, ds, j = _exported(tmp_path)
     assert c.get("/api/items").json()[0]["status"] == "sudah_diekspor"
+
+
+def test_export_mark_failure_is_reported_not_fatal(tmp_path, monkeypatch):
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS, item_id=4)
+    build_triplet(ds, INSIDE_PINS, item_id=5)
+    store = Store(tmp_path / "ws")
+    c = TestClient(create_app(store, ds, FakeSegmenter, export_dir=tmp_path / "out",
+                              allowed_hosts=HOSTS))
+    c.post("/api/process", json={})
+    wait_done(c)
+    for i in (4, 5):
+        assert c.post(f"/api/items/{i}/status", json={"status": "selesai"}).status_code == 200
+    real = store.save
+
+    def flaky(st):
+        if st.item_id == 5 and st.status == "sudah_diekspor":
+            raise OSError("disk penuh")
+        return real(st)
+
+    monkeypatch.setattr(store, "save", flaky)
+    r = c.post("/api/export", json={"mode": "baru"})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["path"] and j["n_marked"] == 1 and j["n_images"] == 2
+    assert [f["item_id"] for f in j["mark_failed"]] == [5] and "disk penuh" in j["mark_failed"][0]["message"]
+    report = (Path(j["path"]) / "export_report.txt").read_text(encoding="utf-8")
+    assert "Gagal ditandai Sudah diekspor" in report and "5" in report
+    assert store.load(4).status == "sudah_diekspor" and store.load(5).status == "selesai"
+
+
+def test_export_ulang_not_blocked_by_batch_lock(tmp_path):
+    from alat_anotasi import locks
+    c, store, ds, j = _exported(tmp_path)
+    (tmp_path / "ws" / locks.BATCH_LOCK).write_text(str(__import__("os").getpid()), encoding="ascii")
+    assert c.post("/api/export", json={"mode": "ulang"}).status_code == 200
+    assert c.post("/api/export", json={"mode": "baru"}).status_code == 409

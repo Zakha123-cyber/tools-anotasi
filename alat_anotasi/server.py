@@ -198,7 +198,7 @@ def create_app(store: Store, dataset_root: Path,
         segmenter().set_image(Path(st.photo))
 
     def finish(st: ItemState) -> dict:
-        if st.status not in ("selesai", "pasangan_bermasalah"):
+        if st.status not in ("selesai", "sudah_diekspor", "pasangan_bermasalah"):
             st.status = compute_status(st)
         store.save(st)
         return view(st)
@@ -467,21 +467,31 @@ def create_app(store: Store, dataset_root: Path,
         stats: dict = {}
         baru = body.resolved_mode() == "baru"
         n_marked = 0
+        failed: list[dict] = []
         with lock:
-            guard_batch()
+            if baru:
+                guard_batch()
             out = export_coco(store, export_root or config.EXPORT_DIR,
                               statuses=("selesai",) if baru else ("selesai", "sudah_diekspor"),
                               stats=stats)
             if baru:
                 at = datetime.now().astimezone().isoformat(timespec="seconds")
                 for item_id in stats.get("exported_ids", []):
-                    st = store.load(item_id)
-                    if st is None or st.status != "selesai":
-                        continue
-                    st.status = "sudah_diekspor"
-                    st.meta_export = {"at": at, "folder": stats["folder"]}
-                    store.save(st)
-                    n_marked += 1
+                    try:
+                        st = store.load(item_id)
+                        if st is None or st.status != "selesai":
+                            continue
+                        st.status = "sudah_diekspor"
+                        st.meta_export = {"at": at, "folder": stats["folder"]}
+                        store.save(st)
+                        n_marked += 1
+                    except Exception as e:  # satu foto gagal tidak boleh membatalkan hasil ekspor
+                        failed.append({"item_id": item_id, "message": str(e) or repr(e)})
+                if failed:
+                    lines = ["", "Gagal ditandai Sudah diekspor (tandai manual / ekspor ulang):"]
+                    lines += [f"  - Foto {f['item_id']}: {f['message']}" for f in failed]
+                    with open(Path(out) / "export_report.txt", "a", encoding="utf-8") as fh:
+                        fh.write(chr(10).join(lines) + chr(10))
         n_img = n_ann = 0
         for f in Path(out).glob("*/_annotations.coco.json"):
             d = json.loads(f.read_text(encoding="utf-8"))
@@ -490,7 +500,8 @@ def create_app(store: Store, dataset_root: Path,
         return {"path": str(out), "n_images": n_img, "n_annotations": n_ann,
                 "n_skipped_annotations": stats.get("n_skipped_annotations", 0),
                 "n_missing_photos": stats.get("n_missing_photos", 0),
-                "n_broken": stats.get("n_broken", 0), "n_marked": n_marked}
+                "n_broken": stats.get("n_broken", 0), "n_marked": n_marked,
+                "mark_failed": failed}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

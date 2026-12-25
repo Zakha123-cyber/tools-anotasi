@@ -180,6 +180,9 @@ const List = {
     const warns = [];
     if (nSkip) warns.push(`${nSkip} anotasi tanpa polygon dilewati (tidak ikut diekspor).`);
     if (nMiss) warns.push(`${nMiss} foto dilewati karena file fotonya tidak ditemukan.`);
+    if ((r.mark_failed || []).length) {
+      warns.push(`${r.mark_failed.length} foto gagal ditandai "Sudah diekspor" (ID ${r.mark_failed.map((f) => f.item_id).join(", ")}). Foto itu masih Selesai dan akan ikut ekspor baru berikutnya; ekspor ulang atau tandai manual.`);
+    }
     if (r.n_broken) warns.push(`${r.n_broken} file status bermasalah tidak ikut diekspor.`);
     if (warns.length) warns.push("Rinciannya ada di export_report.txt di folder ekspor.");
     box.className = `box${warns.length ? " warn-box" : ""}`;
