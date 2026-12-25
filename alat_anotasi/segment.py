@@ -61,7 +61,8 @@ class SamSegmenter:
         h, w = self._shape
         pts = [[float(x), float(y)] for x, y in pos] + [[float(x), float(y)] for x, y in neg]
         labels = [1] * len(pos) + [0] * len(neg)
-        results = self._predictor(points=pts, labels=labels)
+        # nested -> satu prompt (1, N, 2): semua klik membentuk SATU objek
+        results = self._predictor(points=[pts], labels=[labels])
         masks = results[0].masks if results else None
         if masks is None or len(masks.data) == 0:
             return np.zeros((h, w), bool)

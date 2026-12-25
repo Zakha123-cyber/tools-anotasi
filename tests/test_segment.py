@@ -86,3 +86,35 @@ def test_sam_on_real_photo_returns_bean_sized_mask():
     s.set_image(REAL_PHOTO)
     poly = mask_to_polygon(s.segment([(137, 133)], []), (137, 133))
     assert 600 < polygon_area(poly) < 6000
+
+
+@pytest.fixture(scope="module")
+def sam_on_photo():
+    s = SamSegmenter()
+    s.set_image(REAL_PHOTO)
+    return s
+
+
+@pytest.mark.slow
+def test_negative_click_changes_mask(sam_on_photo):
+    m1 = sam_on_photo.segment([(137, 133)], [])
+    ys, xs = np.nonzero(m1)
+    # titik di dalam mask pertama, jauh dari titik positif
+    d = np.hypot(xs - 137, ys - 133)
+    i = int(np.argmax(d))
+    neg = (float(xs[i]), float(ys[i]))
+    m2 = sam_on_photo.segment([(137, 133)], [neg])
+    assert m2.sum() < m1.sum()
+    assert not m2[int(neg[1]), int(neg[0])]
+
+
+@pytest.mark.slow
+def test_two_positives_make_one_mask_covering_both(sam_on_photo):
+    m1 = sam_on_photo.segment([(137, 133)], [])
+    ys, xs = np.nonzero(m1)
+    d = np.hypot(xs - 137, ys - 133)
+    i = int(np.argmin(np.abs(d - 0.5 * d.max())))
+    p2 = (float(xs[i]), float(ys[i]))
+    m = sam_on_photo.segment([(137, 133), p2], [])
+    assert m[133, 137] and m[int(p2[1]), int(p2[0])]
+    assert m.any()
