@@ -14,3 +14,9 @@ Skrip: `python tools/bench_sam.py --photo ... --json ... --ref ... --model <nama
 
 Kedua model menghasilkan polygon rapi; flag sama (nol). Dipilih **mobile_sam.pt** (`config.SAM_MODEL`):
 lebih kecil, set_image lebih cepat, kualitas setara. Bobot disimpan di `models/` (tidak di-commit).
+
+## Batch awal
+
+`python -m alat_anotasi.batch [--ids 4 167] [--force]` memproses foto `belum_diproses` dan menyimpan status ke `workspace/items/`.
+Data asli TRAY-003 (4 foto, 287 anotasi, SAM mobile_sam.pt, CPU): 46 s total termasuk penyelarasan
+(31, 53, 95, 108 anotasi; 3 foto `belum_dicek`, SCN-0612 `perlu_perhatian` karena 1 `mask_terlalu_kecil`).

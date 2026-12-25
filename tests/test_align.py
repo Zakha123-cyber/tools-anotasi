@@ -6,21 +6,7 @@ from alat_anotasi.align import (
     align_images, homography_from_pairs, is_plausible, map_points,
 )
 from alat_anotasi.pinfile import load_pinfile
-from tests.conftest import REAL_DATASET
-
-H_TRUE = np.array([[1.33, 0.02, -8.0], [-0.01, 1.48, 12.0], [0, 0, 1]], float)
-
-
-def make_ref(seed=1, size=1408):
-    rng = np.random.default_rng(seed)
-    img = np.full((size, size), 225, np.uint8)
-    for _ in range(1500):
-        c = (int(rng.integers(0, size)), int(rng.integers(0, size)))
-        ax = (int(rng.integers(6, 30)), int(rng.integers(6, 30)))
-        cv2.ellipse(img, c, ax, float(rng.integers(0, 180)), 0, 360,
-                    int(rng.integers(30, 200)), -1)
-    noise = rng.normal(0, 6, img.shape)
-    return np.clip(img + noise, 0, 255).astype(np.uint8)
+from tests.conftest import H_TRUE, REAL_DATASET, make_ref
 
 
 def write(path, img):
