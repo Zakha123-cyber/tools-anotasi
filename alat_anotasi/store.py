@@ -10,6 +10,11 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 _ITEM_FILE = re.compile(r"^(\d+)\.json$")
 REPLACE_TRIES = 5
+READ_TRIES = 5
+
+
+class StateFileError(RuntimeError):
+    """File status terbaca tetapi isinya tidak cocok dengan skema; tidak pernah diubah atau dibuang."""
 
 
 @dataclass
@@ -46,8 +51,26 @@ def _from_dict(d: dict) -> ItemState:
     return ItemState(**d)
 
 
+def _read_bytes(path: Path) -> bytes:
+    """Baca file; OSError (mis. Windows sesaat mengunci) diulang, lalu dilempar. Tidak pernah dianggap rusak."""
+    for i in range(READ_TRIES):
+        try:
+            return path.read_bytes()
+        except OSError:
+            if i == READ_TRIES - 1:
+                raise
+            time.sleep(0.05 * (i + 1))
+
+
 def _read(path: Path) -> ItemState:
-    return _from_dict(json.loads(path.read_text(encoding="utf-8")))
+    """ValueError (JSON/UTF-8 tidak valid, kosong, berisi nol) = file rusak. OSError dilempar apa adanya.
+    Skema tidak cocok -> StateFileError (bukan rusak)."""
+    d = json.loads(_read_bytes(path).decode("utf-8"))
+    try:
+        return _from_dict(d)
+    except (TypeError, KeyError, ValueError) as e:
+        raise StateFileError(f"Isi {path.name} tidak cocok dengan skema status ({type(e).__name__}: {e}); "
+                             f"file tidak diubah: {path}") from e
 
 
 def _write_synced(path: Path, data: bytes) -> None:
@@ -69,7 +92,8 @@ def _replace(src: Path, dst: Path) -> None:
             time.sleep(0.05 * (i + 1))
 
 
-_BAD = (OSError, ValueError, TypeError, KeyError)
+_BAD = (OSError, ValueError, TypeError, KeyError, StateFileError)
+_CORRUPT = ValueError  # hanya ini yang berarti isi file rusak
 
 
 class Store:
@@ -81,14 +105,15 @@ class Store:
         return self.dir / f"{item_id:05d}.json"
 
     def load(self, item_id: int) -> ItemState | None:
-        """Memuat status. File rusak -> pakai <id>.json.bak; bila itu juga rusak, file rusak
-        diganti nama menjadi .corrupt dan hasilnya None (foto akan diinisialisasi ulang)."""
+        """Memuat status. Hanya isi yang rusak (JSON tidak valid, kosong, berisi nol) -> pakai <id>.json.bak;
+        bila itu juga rusak, file rusak diganti nama menjadi .corrupt dan hasilnya None. OSError dilempar
+        setelah beberapa kali ulang dan StateFileError (skema tidak cocok) dilempar; keduanya tidak mengubah file."""
         p = self._path(item_id)
         if not p.exists():
             return None
         try:
             return _read(p)
-        except _BAD as e:
+        except _CORRUPT as e:
             err = e
         bak = p.with_name(p.name + ".bak")
         if bak.exists():
@@ -96,7 +121,7 @@ class Store:
                 st = _read(bak)
                 log.warning("Status %s rusak (%s); memakai cadangan %s", p.name, err, bak.name)
                 return st
-            except _BAD:
+            except _CORRUPT:
                 pass
         corrupt = p.with_name(p.name + ".corrupt")
         try:

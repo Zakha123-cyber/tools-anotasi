@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from alat_anotasi.store import Annotation, ItemState, Store
 
 
@@ -84,8 +86,91 @@ def test_all_survives_bad_files(tmp_path):
     s = sample_state()
     st.save(s)
     (tmp_path / "items" / "00008.json").write_bytes(b"\x00\x00")
-    (tmp_path / "items" / "00009.json").write_text('{"item_id": 9}', encoding="utf-8")
     assert [x.item_id for x in st.all()] == [7]
+
+
+def test_schema_mismatch_raises_and_keeps_file(tmp_path):
+    import pytest
+
+    from alat_anotasi.store import StateFileError
+    st = Store(tmp_path)
+    st.save(sample_state())
+    p = tmp_path / "items" / "00009.json"
+    p.write_text('{"item_id": 9}', encoding="utf-8")
+    with pytest.raises(StateFileError, match="00009.json"):
+        st.load(9)
+    assert p.exists() and not list((tmp_path / "items").glob("*.corrupt"))
+    assert p.read_text(encoding="utf-8") == '{"item_id": 9}'
+    with pytest.raises(StateFileError):
+        st.all()
+
+
+def test_schema_mismatch_does_not_fall_back_to_bak(tmp_path):
+    import pytest
+
+    from alat_anotasi.store import StateFileError
+    st = Store(tmp_path)
+    s = sample_state()
+    st.save(s)
+    st.save(s)
+    p = tmp_path / "items" / "00007.json"
+    p.write_text('{"item_id": 7, "mystery": 1}', encoding="utf-8")
+    with pytest.raises(StateFileError):
+        st.load(7)
+    assert p.exists() and not list((tmp_path / "items").glob("*.corrupt"))
+
+
+def test_read_oserror_retries_then_raises_without_rename(tmp_path, monkeypatch):
+    import pytest
+
+    import alat_anotasi.store as store_mod
+    st = Store(tmp_path)
+    st.save(sample_state())
+    p = tmp_path / "items" / "00007.json"
+    real = Path.read_bytes
+    calls = {"n": 0}
+
+    def locked(self):
+        if self.name == "00007.json":
+            calls["n"] += 1
+            raise PermissionError("dikunci")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    monkeypatch.setattr(store_mod.time, "sleep", lambda s: None)
+    with pytest.raises(PermissionError):
+        st.load(7)
+    assert calls["n"] == store_mod.READ_TRIES
+    assert p.exists() and not list((tmp_path / "items").glob("*.corrupt"))
+
+
+def test_read_oserror_transient_recovers(tmp_path, monkeypatch):
+    import alat_anotasi.store as store_mod
+    st = Store(tmp_path)
+    st.save(sample_state())
+    real = Path.read_bytes
+    calls = {"n": 0}
+
+    def flaky(self):
+        if self.name == "00007.json":
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError("dikunci")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky)
+    monkeypatch.setattr(store_mod.time, "sleep", lambda s: None)
+    assert st.load(7).item_id == 7
+    assert calls["n"] >= 3
+
+
+def test_empty_file_counts_as_corrupt(tmp_path):
+    st = Store(tmp_path)
+    st.save(sample_state())
+    p = tmp_path / "items" / "00007.json"
+    p.write_bytes(b"")
+    assert st.load(7) is None
+    assert (tmp_path / "items" / "00007.json.corrupt").exists()
 
 
 def test_save_retries_replace_on_permission_error(tmp_path, monkeypatch):

@@ -481,3 +481,25 @@ def test_main_holds_server_lock(tmp_path, monkeypatch):
                         "--export-dir", str(tmp_path / "out")]) == 0
     assert seen == [os.getpid()]
     assert not (ws / locks.SERVER_LOCK).exists()
+
+
+def test_main_refuses_second_instance_and_keeps_lock(tmp_path, monkeypatch, capsys):
+    import uvicorn
+
+    import alat_anotasi.segment as segment
+    from alat_anotasi import locks, server
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / locks.SERVER_LOCK).write_text("424242", encoding="ascii")
+    monkeypatch.setattr(locks, "pid_alive", lambda pid: pid == 424242)
+    monkeypatch.setattr(segment, "SamSegmenter", FakeSegmenter)
+    called = []
+    monkeypatch.setattr(server, "create_app", lambda *a, **k: called.append("app"))
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: called.append("run"))
+    rc = server.main(["--no-browser", "--dataset", str(tmp_path / "ds"), "--workspace", str(ws),
+                      "--export-dir", str(tmp_path / "out")])
+    assert rc == 2
+    assert called == []
+    assert (ws / locks.SERVER_LOCK).read_text(encoding="ascii") == "424242"
+    out = capsys.readouterr().out
+    assert "Server sudah berjalan" in out and "http://127.0.0.1:8765" in out

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import threading
 from dataclasses import asdict
 from pathlib import Path
@@ -472,6 +473,10 @@ def main(argv=None) -> int:
     from .segment import SamSegmenter
     # Kunci server: batch terminal menolak berjalan selama server ini hidup.
     server_lock = Path(args.workspace) / locks.SERVER_LOCK
+    holder = locks.active_pid(server_lock, locks.pid_alive)
+    if holder is not None and holder != os.getpid():
+        print(f"Server sudah berjalan di PID {holder}; buka http://127.0.0.1:{args.port}", flush=True)
+        return 2
     locks.acquire(server_lock)
     try:
         app = create_app(Store(args.workspace), args.dataset, SamSegmenter,
