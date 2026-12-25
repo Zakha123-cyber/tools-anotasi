@@ -5,3 +5,4 @@ __pycache__/
 *.pt
 .superpowers/
 .pytest_cache/
+models/
