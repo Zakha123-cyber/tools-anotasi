@@ -193,3 +193,26 @@ def test_process_second_post_and_errors(tmp_path):
     assert c.post("/api/process", json={}).json() == {"started": False}
     j = wait_done(c)
     assert j["total"] == 1 and j["errors"][0]["item_id"] == 4 and "meledak" in j["errors"][0]["message"]
+
+
+def test_mutations_rejected_on_unprocessed_and_problem(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    assert c.get("/api/items/4").json()["status"] == "belum_diproses"
+    calls = [
+        lambda: c.post("/api/items/4/annotations", json={"x": 5, "y": 5, "class_name": "Biji"}),
+        lambda: c.post("/api/items/4/annotations/p1/point", json={"x": 5, "y": 5}),
+        lambda: c.post("/api/items/4/annotations/p1/refine", json={"pos": [[1, 1]]}),
+        lambda: c.patch("/api/items/4/annotations/p1", json={"class_name": "Biji"}),
+        lambda: c.delete("/api/items/4/annotations/p1"),
+    ]
+    for call in calls:
+        r = call()
+        assert r.status_code == 400 and "belum diproses" in r.json()["detail"]
+        assert store.load(4).status == "belum_diproses"
+    st = store.load(4)
+    st.status = "pasangan_bermasalah"
+    store.save(st)
+    for call in calls:
+        r = call()
+        assert r.status_code == 400 and "bermasalah" in r.json()["detail"]
+        assert store.load(4).status == "pasangan_bermasalah"

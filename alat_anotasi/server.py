@@ -116,6 +116,14 @@ def create_app(store: Store, dataset_root: Path,
             raise HTTPException(404, "Foto tidak ditemukan")
         return st
 
+    def get_editable(item_id: int) -> ItemState:
+        st = get_state(item_id)
+        if st.status == "belum_diproses":
+            raise HTTPException(400, "Foto belum diproses")
+        if st.status == "pasangan_bermasalah":
+            raise HTTPException(400, "Pasangan file bermasalah")
+        return st
+
     def find_ann(st: ItemState, aid: str) -> Annotation:
         a = next((a for a in st.annotations if a.aid == aid), None)
         if a is None:
@@ -184,7 +192,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.post("/api/items/{item_id}/annotations/{aid}/point")
     def move_point(item_id: int, aid: str, body: Point):
         with lock:
-            st = get_state(item_id)
+            st = get_editable(item_id)
             a = find_ann(st, aid)
             a.point = [body.x, body.y]
             a.pos_extra, a.neg_extra = [], []
@@ -195,7 +203,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.post("/api/items/{item_id}/annotations/{aid}/refine")
     def refine(item_id: int, aid: str, body: Refine):
         with lock:
-            st = get_state(item_id)
+            st = get_editable(item_id)
             a = find_ann(st, aid)
             a.pos_extra += [list(p) for p in body.pos]
             a.neg_extra += [list(p) for p in body.neg]
@@ -208,7 +216,7 @@ def create_app(store: Store, dataset_root: Path,
         if (body.class_name is None) == (body.polygon is None):
             raise HTTPException(400, "Isi salah satu: class_name atau polygon")
         with lock:
-            st = get_state(item_id)
+            st = get_editable(item_id)
             a = find_ann(st, aid)
             if body.class_name is not None:
                 a.code = code_for(body.class_name)
@@ -223,7 +231,7 @@ def create_app(store: Store, dataset_root: Path,
     @app.delete("/api/items/{item_id}/annotations/{aid}")
     def delete_ann(item_id: int, aid: str):
         with lock:
-            st = get_state(item_id)
+            st = get_editable(item_id)
             find_ann(st, aid)
             st.annotations = [a for a in st.annotations if a.aid != aid]
             _recompute_flags(st)
@@ -233,7 +241,7 @@ def create_app(store: Store, dataset_root: Path,
     def add_ann(item_id: int, body: NewAnn):
         code = code_for(body.class_name)
         with lock:
-            st = get_state(item_id)
+            st = get_editable(item_id)
             nums = [int(a.aid[1:]) for a in st.annotations
                     if a.aid.startswith("m") and a.aid[1:].isdigit()]
             aid = f"m{1 + max(nums, default=0)}"
