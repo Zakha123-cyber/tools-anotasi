@@ -1,8 +1,15 @@
 import json
+import logging
 import os
+import re
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+log = logging.getLogger(__name__)
+_ITEM_FILE = re.compile(r"^(\d+)\.json$")
+REPLACE_TRIES = 5
 
 
 @dataclass
@@ -39,6 +46,32 @@ def _from_dict(d: dict) -> ItemState:
     return ItemState(**d)
 
 
+def _read(path: Path) -> ItemState:
+    return _from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _write_synced(path: Path, data: bytes) -> None:
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _replace(src: Path, dst: Path) -> None:
+    """os.replace, diulang bila Windows sesaat mengunci file (antivirus, pengindeks)."""
+    for i in range(REPLACE_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == REPLACE_TRIES - 1:
+                raise
+            time.sleep(0.05 * (i + 1))
+
+
+_BAD = (OSError, ValueError, TypeError, KeyError)
+
+
 class Store:
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -48,21 +81,63 @@ class Store:
         return self.dir / f"{item_id:05d}.json"
 
     def load(self, item_id: int) -> ItemState | None:
+        """Memuat status. File rusak -> pakai <id>.json.bak; bila itu juga rusak, file rusak
+        diganti nama menjadi .corrupt dan hasilnya None (foto akan diinisialisasi ulang)."""
         p = self._path(item_id)
         if not p.exists():
             return None
-        return _from_dict(json.loads(p.read_text(encoding="utf-8")))
+        try:
+            return _read(p)
+        except _BAD as e:
+            err = e
+        bak = p.with_name(p.name + ".bak")
+        if bak.exists():
+            try:
+                st = _read(bak)
+                log.warning("Status %s rusak (%s); memakai cadangan %s", p.name, err, bak.name)
+                return st
+            except _BAD:
+                pass
+        corrupt = p.with_name(p.name + ".corrupt")
+        try:
+            _replace(p, corrupt)
+        except OSError:
+            pass
+        log.warning("Status %s rusak (%s) dan tidak ada cadangan yang baik; dipindah ke %s",
+                    p.name, err, corrupt.name)
+        return None
 
     def save(self, state: ItemState) -> None:
         state.updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self.dir.mkdir(parents=True, exist_ok=True)
         p = self._path(state.item_id)
-        tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(asdict(state), ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, p)
+        data = json.dumps(asdict(state), ensure_ascii=False, indent=1).encode("utf-8")
+        tmp = p.with_name(p.name + ".tmp")
+        _write_synced(tmp, data)
+        # Cadangan versi sebelumnya (hanya bila masih terbaca, supaya .bak yang baik tidak
+        # ditimpa file rusak). Tiap langkah atomik: p dan .bak tidak pernah rusak bersamaan.
+        if p.exists():
+            try:
+                old = p.read_bytes()
+                _from_dict(json.loads(old.decode("utf-8")))
+            except _BAD:
+                old = None
+            if old is not None:
+                bak = p.with_name(p.name + ".bak")
+                bak_tmp = p.with_name(p.name + ".bak.tmp")
+                _write_synced(bak_tmp, old)
+                _replace(bak_tmp, bak)
+        _replace(tmp, p)
 
     def all(self) -> list[ItemState]:
         if not self.dir.is_dir():
             return []
-        return [_from_dict(json.loads(p.read_text(encoding="utf-8")))
-                for p in sorted(self.dir.glob("*.json"))]
+        out = []
+        for p in sorted(self.dir.iterdir()):
+            m = _ITEM_FILE.match(p.name)
+            if not m or not p.is_file():
+                continue
+            st = self.load(int(m.group(1)))
+            if st is not None:
+                out.append(st)
+        return out

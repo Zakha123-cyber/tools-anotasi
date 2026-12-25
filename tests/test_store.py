@@ -31,3 +31,76 @@ def test_save_sets_updated_at_and_all(tmp_path):
     st.save(s2)
     assert [x.item_id for x in st.all()] == [3, 7]
     assert st.load(99) is None
+
+
+def test_save_keeps_backup_of_previous_version(tmp_path):
+    st = Store(tmp_path)
+    s = sample_state()
+    st.save(s)
+    s.status = "selesai"
+    st.save(s)
+    bak = tmp_path / "items" / "00007.json.bak"
+    assert bak.exists()
+    import json
+    assert json.loads(bak.read_text(encoding="utf-8"))["status"] == "perlu_perhatian"
+    assert st.load(7).status == "selesai"
+
+
+def test_zero_filled_file_falls_back_to_bak(tmp_path):
+    st = Store(tmp_path)
+    s = sample_state()
+    st.save(s)
+    s.status = "selesai"
+    st.save(s)
+    p = tmp_path / "items" / "00007.json"
+    p.write_bytes(b"\x00" * 500)
+    loaded = st.load(7)
+    assert loaded is not None and loaded.status == "perlu_perhatian"
+    assert [x.item_id for x in st.all()] == [7]
+    # simpan berikutnya tidak menimpa .bak yang baik dengan file rusak
+    st.save(loaded)
+    assert st.load(7).status == "perlu_perhatian"
+    import json
+    assert json.loads((tmp_path / "items" / "00007.json.bak").read_text(encoding="utf-8"))["status"] == "perlu_perhatian"
+
+
+def test_corrupt_without_bak_renamed_and_none(tmp_path, caplog):
+    st = Store(tmp_path)
+    s = sample_state()
+    st.save(s)
+    s2 = sample_state()
+    s2.item_id = 3
+    st.save(s2)
+    p = tmp_path / "items" / "00007.json"
+    p.write_text('{"item_id": 7, "rusak', encoding="utf-8")
+    assert st.load(7) is None
+    assert not p.exists() and (tmp_path / "items" / "00007.json.corrupt").exists()
+    assert "00007" in caplog.text
+    assert [x.item_id for x in st.all()] == [3]
+
+
+def test_all_survives_bad_files(tmp_path):
+    st = Store(tmp_path)
+    s = sample_state()
+    st.save(s)
+    (tmp_path / "items" / "00008.json").write_bytes(b"\x00\x00")
+    (tmp_path / "items" / "00009.json").write_text('{"item_id": 9}', encoding="utf-8")
+    assert [x.item_id for x in st.all()] == [7]
+
+
+def test_save_retries_replace_on_permission_error(tmp_path, monkeypatch):
+    import alat_anotasi.store as store_mod
+    real = store_mod.os.replace
+    calls = {"n": 0}
+
+    def flaky(a, b):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise PermissionError("dikunci")
+        return real(a, b)
+
+    monkeypatch.setattr(store_mod.os, "replace", flaky)
+    monkeypatch.setattr(store_mod.time, "sleep", lambda s: None)
+    st = Store(tmp_path)
+    st.save(sample_state())
+    assert st.load(7) is not None and calls["n"] >= 3
