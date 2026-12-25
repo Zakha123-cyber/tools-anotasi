@@ -1,6 +1,8 @@
 "use strict";
 // Editor: penggambaran canvas foto dan panel ref (dipanggil lewat requestAnimationFrame).
 
+const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
+
 Object.assign(Editor, {
   redraw() {
     if (this._raf) return;
@@ -42,6 +44,8 @@ Object.assign(Editor, {
     }
     const z = `Zoom ${Math.round(v.s * 100)}%`;
     if (z !== this._zoomText) { this._zoomText = z; $("zoom-label").textContent = z; }
+    // Selama ada segmentasi ulang yang ditunggu, terus gambar ulang agar cincin berputar.
+    if ((this.pendingClick || this.pendingPoint) && !REDUCED_MOTION.matches) this.redraw();
   },
 
   drawPhoto() {
@@ -123,8 +127,12 @@ Object.assign(Editor, {
     if (pc) {
       const sign = pc.kind === "neg" ? "−" : "+";
       const color = pc.kind === "neg" ? "#ff4040" : pc.kind === "add" ? "#ffffff" : "#2fd35a";
-      this.signMarker(c, v.toScreenX(pc.x), v.toScreenY(pc.y), sign, color);
+      const x = v.toScreenX(pc.x), y = v.toScreenY(pc.y);
+      this.signMarker(c, x, y, sign, color);
+      this.busySpinner(c, x, y);
     }
+    const pp = this.pendingPoint;
+    if (pp) this.busySpinner(c, v.toScreenX(pp.x), v.toScreenY(pp.y));
     if (this.mode === "editpoly" && this.editPoly) {
       const p = this.editPoly;
       c.lineWidth = 1.5;
@@ -150,6 +158,34 @@ Object.assign(Editor, {
       c.arc(a.point[0], a.point[1], 16, 0, Math.PI * 2);
       c.stroke();
     }
+    c.restore();
+  },
+
+  // Cincin berputar + label "Memproses…" di titik yang sedang disegmentasi ulang.
+  busySpinner(c, x, y) {
+    const still = REDUCED_MOTION.matches;
+    const a0 = still ? -Math.PI / 2 : (performance.now() / 1000) * 2 * Math.PI;
+    c.save();
+    c.lineCap = "round";
+    c.beginPath();
+    c.arc(x, y, 16, 0, Math.PI * 2);
+    c.lineWidth = 6;
+    c.strokeStyle = "rgba(0,0,0,0.55)";
+    c.stroke();
+    c.beginPath();
+    c.arc(x, y, 16, a0, a0 + Math.PI * 1.3);
+    c.lineWidth = 3;
+    c.strokeStyle = "#ffffff";
+    c.stroke();
+    const text = "Memproses…";
+    c.font = "600 12px system-ui, sans-serif";
+    c.textAlign = "left";
+    c.textBaseline = "middle";
+    const w = c.measureText(text).width;
+    c.fillStyle = "rgba(0,0,0,0.78)";
+    c.fillRect(x + 22, y - 11, w + 14, 22);
+    c.fillStyle = "#ffffff";
+    c.fillText(text, x + 29, y + 0.5);
     c.restore();
   },
 
