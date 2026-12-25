@@ -36,11 +36,13 @@ const Editor = {
     attachCanvas(this.pv, {
       changed: () => this.redraw(),
       down: (e, sx, sy) => this.photoDown(e, sx, sy),
+      canPan: (e, sx, sy) => this.photoEmpty(e, sx, sy),
       hover: (e, sx, sy) => this.photoHover(sx, sy),
     });
     attachCanvas(this.rv, {
       changed: () => this.redraw(),
       down: (e, sx, sy) => this.refDown(e, sx, sy),
+      canPan: (e, sx, sy) => this.refEmpty(sx, sy),
       hover: (e, sx, sy) => this.refHover(sx, sy),
     });
     const ro = new ResizeObserver(() => {
@@ -654,6 +656,18 @@ const Editor = {
     this.select(this.hitPoly(x, y), false);
   },
 
+  // Area kosong di foto: mode normal, tanpa Shift/Alt, tidak mengenai titik maupun polygon.
+  photoEmpty(e, sx, sy) {
+    if (!this.st || this.mode !== "normal" || (e && (e.shiftKey || e.altKey))) return false;
+    if (this.hitPoint(sx, sy)) return false;
+    const [x, y] = this.pv.toImage(sx, sy);
+    return !this.hitPoly(x, y);
+  },
+
+  refEmpty(sx, sy) {
+    return this.mode !== "align" && !this.hitPin(sx, sy);
+  },
+
   photoHover(sx, sy) {
     if (this.drag || !this.st || this.mode === "add" || this.mode === "align") return;
     let cur = "";
@@ -663,7 +677,7 @@ const Editor = {
       cur = this.editable() ? "move" : "pointer";
     } else {
       const [x, y] = this.pv.toImage(sx, sy);
-      if (this.hitPoly(x, y)) cur = "pointer";
+      cur = this.hitPoly(x, y) ? "pointer" : "grab";
     }
     if (cur !== this._cursor) { this._cursor = cur; this.pv.cv.style.cursor = cur; }
   },
@@ -699,6 +713,6 @@ const Editor = {
 
   refHover(sx, sy) {
     if (this.mode === "align") return;
-    this.rv.cv.style.cursor = this.hitPin(sx, sy) ? "pointer" : "";
+    this.rv.cv.style.cursor = this.hitPin(sx, sy) ? "pointer" : this.mode === "normal" ? "grab" : "";
   },
 };

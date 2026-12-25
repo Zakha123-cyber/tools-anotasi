@@ -114,6 +114,8 @@ sementara 72-77% piksel pucat (latar) per foto tetap di atas ambang.
 |---|---|
 | Roda | zoom |
 | Tengah / Spasi+seret | geser |
+| Seret area kosong | geser |
+| Dua jari (touchpad) | geser, cubit: zoom |
 | Klik | pilih |
 | Seret titik | pindah titik |
 | Shift+klik | tambah area |

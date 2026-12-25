@@ -120,16 +120,34 @@ function trackDrag(cv, onMove, onUp) {
   window.addEventListener("mouseup", up);
 }
 
-// Roda = zoom berpusat di kursor; tombol tengah atau spasi+kiri = geser.
+const PAN_THRESHOLD_PX = 4;
+
+// Roda dari touchpad (dua jari) dibedakan dari roda mouse lewat bentuk deltanya:
+// mouse memberi deltaY bulat dan besar (biasanya 100/120), touchpad memberi delta kecil, pecahan, atau ada deltaX.
+function isTouchpadScroll(e) {
+  return e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+}
+
+// Roda/cubit = zoom di kursor; dua jari touchpad, tombol tengah, spasi+kiri, atau seret area kosong = geser.
 // Klik kiri lain diteruskan ke h.down(e, sx, sy); gerakan biasa ke h.hover.
+// h.canPan(e, sx, sy) (opsional): true bila tekan kiri di area kosong; seret > 4 px menggeser, tanpa seret jadi h.down.
 function attachCanvas(view, h) {
   const cv = view.cv;
   cv.addEventListener("wheel", (e) => {
     e.preventDefault();
     const [sx, sy] = localPos(cv, e);
     const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-    const dy = Math.max(-300, Math.min(300, e.deltaY * unit));
-    view.zoomAt(sx, sy, Math.exp(-dy * 0.0015));
+    if (e.ctrlKey) {
+      const dy = Math.max(-300, Math.min(300, e.deltaY * unit));
+      view.zoomAt(sx, sy, Math.exp(-dy * 0.01));
+    } else if (e.shiftKey) {
+      view.panBy(-(e.deltaX || e.deltaY) * unit, 0);
+    } else if (isTouchpadScroll(e)) {
+      view.panBy(-e.deltaX, -e.deltaY);
+    } else {
+      const dy = Math.max(-300, Math.min(300, e.deltaY * unit));
+      view.zoomAt(sx, sy, Math.exp(-dy * 0.0015));
+    }
     h.changed();
   }, { passive: false });
   cv.addEventListener("mousedown", (e) => {
@@ -146,6 +164,24 @@ function attachCanvas(view, h) {
     }
     if (e.button !== 0) return;
     const [sx, sy] = localPos(cv, e);
+    if (h.canPan && h.canPan(e, sx, sy)) {
+      const x0 = e.clientX, y0 = e.clientY;
+      let lx = x0, ly = y0, panning = false;
+      trackDrag(cv, (x, y, ev) => {
+        if (!panning) {
+          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) <= PAN_THRESHOLD_PX) return;
+          panning = true;
+          cv.classList.add("panning");
+        }
+        view.panBy(ev.clientX - lx, ev.clientY - ly);
+        lx = ev.clientX; ly = ev.clientY;
+        h.changed();
+      }, () => {
+        cv.classList.remove("panning");
+        if (!panning) h.down(e, sx, sy);
+      });
+      return;
+    }
     h.down(e, sx, sy);
   });
   cv.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });

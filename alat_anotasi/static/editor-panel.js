@@ -241,7 +241,8 @@ Object.assign(Editor, {
 
   renderHelp() {
     const items = [
-      ["Roda", "zoom"], ["Tengah / Spasi+seret", "geser"], ["Klik", "pilih"], ["Seret titik", "pindah titik"],
+      ["Roda", "zoom"], ["Tengah / Spasi+seret", "geser"],
+      ["Seret area kosong", "geser"], ["Dua jari (touchpad)", "geser, cubit: zoom"], ["Klik", "pilih"], ["Seret titik", "pindah titik"],
       ["Shift+klik", "tambah area"], ["Alt+klik", "kurangi area"], ["N lalu klik", "anotasi baru"],
       ["Delete", "hapus"], ["R", "ref"], ["F", "pas layar"], ["Enter", "selesai & berikutnya"],
       ["← / →", "foto lain"], ["Esc", "batal"],
