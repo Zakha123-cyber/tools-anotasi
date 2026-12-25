@@ -74,6 +74,14 @@ def build_triplet(root, pins, blank_ref=False, item_id=4):
     return next(t for t in scan_dataset(root) if t.item_id == item_id)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_real_dirs(tmp_path, monkeypatch):
+    """Tidak ada tes yang boleh menyentuh workspace/ atau export/ yang asli."""
+    from alat_anotasi import config
+    monkeypatch.setattr(config, "EXPORT_DIR", tmp_path / "_cfg_export")
+    monkeypatch.setattr(config, "WORKSPACE", tmp_path / "_cfg_workspace")
+
+
 @pytest.fixture
 def synthetic_triplet(tmp_path):
     return build_triplet(tmp_path, INSIDE_PINS)

@@ -132,3 +132,16 @@ def test_stdout_reconfigured(monkeypatch):
     print("panah → dan emoji 🚀")
     out.flush()
     assert b"panah ? dan emoji ?" in raw.getvalue()
+
+
+def test_batch_force_skips_sudah_diekspor(tmp_path, monkeypatch, capsys):
+    _setup(tmp_path, monkeypatch)
+    from alat_anotasi.store import Store
+    assert batch.main([]) == 0
+    store = Store(tmp_path / "ws")
+    s = store.load(4)
+    s.status = "sudah_diekspor"
+    store.save(s)
+    before = store.load(4)
+    assert batch.main(["--force"]) == 0
+    assert store.load(4) == before

@@ -43,6 +43,7 @@ class ItemState:
     status: str
     flags: list[str]
     updated_at: str
+    meta_export: dict | None = None  # {"at": ISO-8601, "folder": nama folder ekspor}
 
 
 def _from_dict(d: dict) -> ItemState:

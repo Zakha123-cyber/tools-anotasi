@@ -2,6 +2,7 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
+from typing import Sequence
 
 from .segment import polygon_area, polygon_bbox
 from .store import Store
@@ -21,10 +22,11 @@ def _new_dir(out_root: Path) -> Path:
     return path
 
 
-def export_coco(store: Store, out_root: Path, only_done: bool = True,
+def export_coco(store: Store, out_root: Path, statuses: Sequence[str] = ("selesai",),
                 stats: dict | None = None) -> Path:
-    """Ekspor COCO per split. Bila `stats` diberikan, diisi jumlah anotasi tanpa polygon yang
-    dilewati (`n_skipped_annotations`) dan foto yang filenya hilang (`n_missing_photos`)."""
+    """Ekspor COCO per split; hanya foto dengan status di `statuses`. Bila `stats` diberikan, diisi
+    jumlah anotasi tanpa polygon yang dilewati (`n_skipped_annotations`), foto yang filenya hilang
+    (`n_missing_photos`), `exported_ids` (foto yang benar-benar tertulis) dan `folder` (nama folder ekspor)."""
     out = _new_dir(Path(out_root))
     notes_unknown: list[str] = []
     notes_skipped: list[str] = []
@@ -34,7 +36,7 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True,
     per_split: dict[str, list] = {s: [] for s in SPLITS}
 
     for st in sorted(store.all(), key=lambda s: s.item_id):
-        if only_done and st.status != "selesai":
+        if st.status not in statuses:
             continue
         raw = str(st.meta.get("rekomendasi_split") or "")
         split = _SPLIT_MAP.get(raw.strip().lower())
@@ -57,6 +59,7 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True,
     cat_id = {c["name"]: c["id"] for c in categories}
 
     counts: dict[str, tuple[int, int]] = {}
+    exported_ids: list[int] = []
     for split, items in per_split.items():
         if not items:
             continue
@@ -81,6 +84,7 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True,
                                  f"di split {split}, disalin sebagai {fname}")
             used_names.add(fname.lower())
             shutil.copy2(src, sdir / fname)
+            exported_ids.append(st.item_id)
             w, h = st.photo_size or [0, 0]
             image_id = len(images) + 1
             images.append({"id": image_id, "file_name": fname, "width": w, "height": h})
@@ -121,5 +125,5 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True,
     (out / "export_report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if stats is not None:
         stats.update(n_skipped_annotations=len(notes_skipped), n_missing_photos=len(notes_missing),
-                     n_broken=len(notes_broken))
+                     n_broken=len(notes_broken), exported_ids=sorted(exported_ids), folder=out.name)
     return out

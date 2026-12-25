@@ -275,7 +275,7 @@ def test_export_dir_argument(tmp_path):
     c.post("/api/process", json={})
     wait_done(c)
     c.post("/api/items/4/status", json={"status": "selesai"})
-    r = c.post("/api/export", json={"only_done": True}).json()
+    r = c.post("/api/export", json={"mode": "baru"}).json()
     assert Path(r["path"]).parent == tmp_path / "out" and r["n_images"] == 1
 
 
@@ -417,7 +417,7 @@ def test_export_reports_skipped_and_missing(tmp_path):
     st = store.load(4)
     st.photo = str(tmp_path / "hilang.jpg")
     store.save(st)
-    j = c.post("/api/export", json={"only_done": True}).json()
+    j = c.post("/api/export", json={"mode": "ulang"}).json()
     assert j["n_images"] == 0 and j["n_missing_photos"] == 1
 
 
@@ -526,6 +526,124 @@ def test_broken_state_file_does_not_break_list_or_get_overwritten(tmp_path):
     assert len(b) == 1 and b[0]["file"] == p.name
     assert c2.post("/api/process", json={}).status_code == 200
     assert p.read_bytes() == before
-    r = c2.post("/api/export", json={"only_done": False})
+    r = c2.post("/api/export", json={"mode": "ulang"})
     assert r.status_code == 200 and r.json()["n_broken"] == 1
     assert not list((ws / "items").glob("*.corrupt"))
+
+
+def _exported(tmp_path):
+    c, store, ds = make(tmp_path)
+    c = TestClient(create_app(store, ds, FakeSegmenter, export_dir=tmp_path / "out",
+                              allowed_hosts=HOSTS))
+    c.post("/api/items/4/status", json={"status": "selesai"})
+    j = c.post("/api/export", json={"mode": "baru"}).json()
+    return c, store, ds, j
+
+
+def test_export_baru_marks_written_items(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    assert j["n_images"] == 1 and j["n_marked"] == 1
+    st = store.load(4)
+    assert st.status == "sudah_diekspor"
+    assert st.meta_export["folder"] == Path(j["path"]).name and "T" in st.meta_export["at"]
+    j2 = c.post("/api/export", json={}).json()
+    assert j2["n_images"] == 0 and j2["n_marked"] == 0
+
+
+def test_export_default_mode_is_baru(tmp_path):
+    c, store, ds = make(tmp_path)
+    c = TestClient(create_app(store, ds, FakeSegmenter, export_dir=tmp_path / "out",
+                              allowed_hosts=HOSTS))
+    c.post("/api/items/4/status", json={"status": "selesai"})
+    assert c.post("/api/export", json={}).json()["n_marked"] == 1
+
+
+def test_export_ulang_includes_both_and_changes_nothing(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    before = store.load(4)
+    r = c.post("/api/export", json={"mode": "ulang"}).json()
+    assert r["n_images"] == 1 and r["n_marked"] == 0
+    assert store.load(4) == before
+
+
+def test_export_legacy_only_done_mapping(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    assert c.post("/api/export", json={"only_done": True}).json()["n_images"] == 0
+    assert c.post("/api/export", json={"only_done": False}).json()["n_images"] == 1
+    assert store.load(4).status == "sudah_diekspor"
+
+
+def test_export_invalid_mode_rejected(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    assert c.post("/api/export", json={"mode": "semua"}).status_code == 422
+
+
+def test_export_does_not_mark_missing_photo(tmp_path):
+    c, store, ds = make(tmp_path)
+    c = TestClient(create_app(store, ds, FakeSegmenter, export_dir=tmp_path / "out",
+                              allowed_hosts=HOSTS))
+    c.post("/api/items/4/status", json={"status": "selesai"})
+    st = store.load(4)
+    st.photo = str(tmp_path / "hilang.jpg")
+    store.save(st)
+    j = c.post("/api/export", json={"mode": "baru"}).json()
+    assert j["n_marked"] == 0 and store.load(4).status == "selesai"
+
+
+def test_export_ignores_other_statuses(tmp_path):
+    c, store, ds = make(tmp_path)
+    c = TestClient(create_app(store, ds, FakeSegmenter, export_dir=tmp_path / "out",
+                              allowed_hosts=HOSTS))
+    j = c.post("/api/export", json={"mode": "ulang"}).json()
+    assert j["n_images"] == 0 and j["n_marked"] == 0
+    assert store.load(4).status != "sudah_diekspor"
+
+
+def test_sudah_diekspor_blocks_mutations(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    before = store.load(4)
+    calls = [
+        lambda: c.post("/api/items/4/annotations", json={"x": 5, "y": 5, "class_name": "Biji"}),
+        lambda: c.post("/api/items/4/annotations/p1/point", json={"x": 5, "y": 5}),
+        lambda: c.post("/api/items/4/annotations/p1/refine", json={"pos": [[1, 1]]}),
+        lambda: c.patch("/api/items/4/annotations/p1", json={"class_name": "Biji"}),
+        lambda: c.delete("/api/items/4/annotations/p1"),
+        lambda: c.post("/api/items/4/align/manual", json={"pairs": true_pairs()}),
+        lambda: c.post("/api/items/4/pair", json={"ref": "SCN-0004_ref.png"}),
+        lambda: c.post("/api/items/4/status", json={"status": "belum_dicek"}),
+        lambda: c.post("/api/items/4/status", json={"status": "sudah_diekspor"}),
+    ]
+    for call in calls:
+        r = call()
+        assert r.status_code == 400, r.text
+    assert "diekspor" in c.delete("/api/items/4/annotations/p1").json()["detail"].lower()
+    assert store.load(4) == before
+    assert c.get("/api/items/4").status_code == 200
+
+
+def test_cannot_set_sudah_diekspor_by_hand(tmp_path):
+    c, store, ds = make(tmp_path)
+    assert c.post("/api/items/4/status", json={"status": "sudah_diekspor"}).status_code == 400
+    assert store.load(4).status != "sudah_diekspor"
+
+
+def test_reopen_sudah_diekspor_to_selesai_keeps_meta_export(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    meta = store.load(4).meta_export
+    r = c.post("/api/items/4/status", json={"status": "selesai"})
+    assert r.status_code == 200 and r.json()["status"] == "selesai"
+    assert store.load(4).meta_export == meta
+    assert c.post("/api/items/4/annotations/p1/point", json={"x": 9, "y": 9}).status_code == 200
+
+
+def test_process_force_skips_sudah_diekspor(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    before = store.load(4)
+    c.post("/api/process", json={"force": True})
+    wait_done(c)
+    assert store.load(4) == before
+
+
+def test_items_list_shows_sudah_diekspor(tmp_path):
+    c, store, ds, j = _exported(tmp_path)
+    assert c.get("/api/items").json()[0]["status"] == "sudah_diekspor"

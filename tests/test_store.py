@@ -192,3 +192,23 @@ def test_save_retries_replace_on_permission_error(tmp_path, monkeypatch):
     st = Store(tmp_path)
     st.save(sample_state())
     assert st.load(7) is not None and calls["n"] >= 3
+
+
+def test_load_old_format_state_without_meta_export(tmp_path):
+    import json
+    from dataclasses import asdict
+    d = asdict(sample_state())
+    d.pop("meta_export", None)
+    p = tmp_path / "items" / "00007.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps(d), encoding="utf-8")
+    loaded = Store(tmp_path).load(7)
+    assert loaded is not None and loaded.meta_export is None and loaded.item_id == 7
+
+
+def test_meta_export_roundtrip(tmp_path):
+    st = Store(tmp_path)
+    s = sample_state()
+    s.meta_export = {"at": "2026-12-25T10:00:00+07:00", "folder": "20261225-100000"}
+    st.save(s)
+    assert st.load(7).meta_export == s.meta_export

@@ -99,10 +99,10 @@ _status = compute_status
 
 
 def needs_processing(state: ItemState, force: bool = False) -> bool:
-    """Foto yang diambil batch: `belum_diproses`, atau (force) semua kecuali selesai/bermasalah."""
+    """Foto yang diambil batch: `belum_diproses`, atau (force) semua kecuali selesai/sudah diekspor/bermasalah."""
     if state.status == "belum_diproses":
         return True
-    return force and state.status not in ("selesai", "pasangan_bermasalah")
+    return force and state.status not in ("selesai", "sudah_diekspor", "pasangan_bermasalah")
 
 
 def unblock_if_possible(state: ItemState) -> bool:
@@ -118,7 +118,7 @@ def process_item(state: ItemState, segmenter: Segmenter,
                  align_result: AlignResult | None = None, force: bool = False) -> ItemState:
     if state.status == "pasangan_bermasalah":
         return state
-    if state.status == "selesai" and not force:
+    if state.status in ("selesai", "sudah_diekspor") and not force:
         return state
     try:
         pf = load_pinfile(Path(state.json))

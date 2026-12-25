@@ -197,3 +197,17 @@ def test_on_background_patch():
     assert on_background(hsv, (60, 20)) is False
     assert on_background(hsv, (0, 0)) is True          # patch terpotong di tepi tetap dihitung
     assert on_background(hsv, (500, 500)) is False     # di luar gambar: bukan urusan flag ini
+
+
+def test_process_item_never_touches_sudah_diekspor(synthetic_triplet):
+    s = init_state(synthetic_triplet)
+    s.status = "sudah_diekspor"
+    out = process_item(s, FakeSegmenter())
+    assert out.status == "sudah_diekspor" and out.annotations == []
+
+
+def test_needs_processing_skips_sudah_diekspor_even_with_force(synthetic_triplet):
+    from alat_anotasi.pipeline import needs_processing
+    s = init_state(synthetic_triplet)
+    s.status = "sudah_diekspor"
+    assert not needs_processing(s) and not needs_processing(s, force=True)

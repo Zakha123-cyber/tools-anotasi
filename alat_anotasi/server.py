@@ -4,7 +4,8 @@ import os
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Callable, Sequence
+from datetime import datetime
+from typing import Callable, Literal, Sequence
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -69,7 +70,13 @@ class ProcessBody(BaseModel):
 
 
 class ExportBody(BaseModel):
-    only_done: bool = True
+    mode: Literal["baru", "ulang"] | None = None
+    only_done: bool | None = None  # lama: true -> "baru", false -> "ulang"
+
+    def resolved_mode(self) -> str:
+        if self.mode is not None:
+            return self.mode
+        return "ulang" if self.only_done is False else "baru"
 
 
 def _collect_classes(triplets: list[Triplet]) -> list[dict]:
@@ -165,12 +172,18 @@ def create_app(store: Store, dataset_root: Path,
             raise HTTPException(404, "Foto tidak ditemukan")
         return st
 
+    def reject_exported(st: ItemState) -> None:
+        if st.status == "sudah_diekspor":
+            raise HTTPException(400, "Foto sudah diekspor dan hanya bisa dilihat. "
+                                     "Klik 'Buka untuk diedit lagi' bila perlu mengubahnya.")
+
     def get_editable(item_id: int) -> ItemState:
         st = get_state(item_id)
         if st.status == "belum_diproses":
             raise HTTPException(400, "Foto belum diproses")
         if st.status == "pasangan_bermasalah":
             raise HTTPException(400, "Pasangan file bermasalah")
+        reject_exported(st)
         return st
 
     def find_ann(st: ItemState, aid: str) -> Annotation:
@@ -344,6 +357,7 @@ def create_app(store: Store, dataset_root: Path,
             st = get_state(item_id)
             if st.status == "pasangan_bermasalah":
                 raise HTTPException(400, "Pasangan file bermasalah, perbaiki pasangan dulu")
+            reject_exported(st)
             process_item(st, segmenter(), align_result=res, force=True)
             store.save(st)
             return view(st)
@@ -356,6 +370,7 @@ def create_app(store: Store, dataset_root: Path,
         with lock:
             guard_batch()
             st = get_state(item_id)
+            reject_exported(st)
             old = {"photo": st.photo, "ref": st.ref, "json": st.json}
             for key, (name, folder) in raw.items():
                 if name is None:
@@ -389,6 +404,12 @@ def create_app(store: Store, dataset_root: Path,
         with lock:
             guard_batch()
             st = get_state(item_id)
+            if st.status == "sudah_diekspor":
+                if body.status != "selesai":
+                    reject_exported(st)
+                st.status = "selesai"  # "Buka untuk diedit lagi"; meta_export disimpan sebagai riwayat
+                store.save(st)
+                return view(st)
             if st.status in ("pasangan_bermasalah", "belum_diproses"):
                 raise HTTPException(400, "Foto belum bisa ditandai: belum diproses atau pasangan bermasalah")
             st.status = "selesai" if body.status == "selesai" else compute_status(st)
@@ -444,9 +465,23 @@ def create_app(store: Store, dataset_root: Path,
     @app.post("/api/export")
     def do_export(body: ExportBody):
         stats: dict = {}
+        baru = body.resolved_mode() == "baru"
+        n_marked = 0
         with lock:
-            out = export_coco(store, export_root or config.EXPORT_DIR, only_done=body.only_done,
+            guard_batch()
+            out = export_coco(store, export_root or config.EXPORT_DIR,
+                              statuses=("selesai",) if baru else ("selesai", "sudah_diekspor"),
                               stats=stats)
+            if baru:
+                at = datetime.now().astimezone().isoformat(timespec="seconds")
+                for item_id in stats.get("exported_ids", []):
+                    st = store.load(item_id)
+                    if st is None or st.status != "selesai":
+                        continue
+                    st.status = "sudah_diekspor"
+                    st.meta_export = {"at": at, "folder": stats["folder"]}
+                    store.save(st)
+                    n_marked += 1
         n_img = n_ann = 0
         for f in Path(out).glob("*/_annotations.coco.json"):
             d = json.loads(f.read_text(encoding="utf-8"))
@@ -455,7 +490,7 @@ def create_app(store: Store, dataset_root: Path,
         return {"path": str(out), "n_images": n_img, "n_annotations": n_ann,
                 "n_skipped_annotations": stats.get("n_skipped_annotations", 0),
                 "n_missing_photos": stats.get("n_missing_photos", 0),
-                "n_broken": stats.get("n_broken", 0)}
+                "n_broken": stats.get("n_broken", 0), "n_marked": n_marked}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

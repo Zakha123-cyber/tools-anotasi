@@ -41,10 +41,10 @@ def test_only_done_exported(tmp_path):
     assert not (out / "train" / "SCN_002.jpg").exists()
 
 
-def test_only_done_false_includes_all(tmp_path):
+def test_statuses_param_selects_statuses(tmp_path):
     store = make_store(tmp_path, make_state(tmp_path, 1),
                        make_state(tmp_path, 2, status="belum_dicek"))
-    out = export_coco(store, tmp_path / "out", only_done=False)
+    out = export_coco(store, tmp_path / "out", statuses=("selesai", "belum_dicek"))
     assert len(load(out, "train")["images"]) == 2
 
 
@@ -53,7 +53,7 @@ def test_split_mapping_and_shared_categories(tmp_path):
     b = make_state(tmp_path, 2, "Validation", anns=[
         Annotation(aid="a1", class_name="Cacat", code="C", point=[1, 1], polygon=SQUARE)])
     c = make_state(tmp_path, 3, "TEST")
-    out = export_coco(make_store(tmp_path, a, b, c), tmp_path / "out", only_done=False)
+    out = export_coco(make_store(tmp_path, a, b, c), tmp_path / "out", statuses=("selesai", "belum_dicek"))
     assert (out / "valid" / "_annotations.coco.json").exists()
     assert (out / "test" / "_annotations.coco.json").exists()
     cats = [load(out, s)["categories"] for s in ("train", "valid", "test")]
@@ -166,3 +166,25 @@ def test_export_skips_and_reports_broken_state(tmp_path):
     assert stats["n_broken"] == 1
     rep = (out / "export_report.txt").read_text(encoding="utf-8")
     assert "00002.json" in rep and "bermasalah" in rep
+
+
+def test_export_stats_lists_only_items_actually_written(tmp_path):
+    ok = make_state(tmp_path, 1)
+    missing = make_state(tmp_path, 2, photo=False)
+    dup_a = make_state(tmp_path, 3, name="same.jpg")
+    dup_b = make_state(tmp_path, 4, name="other.jpg")
+    dup_b.photo = dup_a.photo
+    other = make_state(tmp_path, 5, status="belum_dicek")
+    stats = {}
+    export_coco(make_store(tmp_path, ok, missing, dup_a, dup_b, other), tmp_path / "out", stats=stats)
+    assert sorted(stats["exported_ids"]) == [1, 3]
+    assert stats["folder"]
+
+
+def test_export_includes_sudah_diekspor_only_when_asked(tmp_path):
+    store = make_store(tmp_path, make_state(tmp_path, 1),
+                       make_state(tmp_path, 2, status="sudah_diekspor"))
+    s1, s2 = {}, {}
+    export_coco(store, tmp_path / "o1", stats=s1)
+    export_coco(store, tmp_path / "o2", statuses=("selesai", "sudah_diekspor"), stats=s2)
+    assert s1["exported_ids"] == [1] and sorted(s2["exported_ids"]) == [1, 2]
