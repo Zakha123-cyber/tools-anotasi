@@ -4,7 +4,8 @@ import time
 from . import config, locks
 from .console import safe_console
 from .pairing import scan_dataset
-from .pipeline import init_state, needs_processing, process_item, unblock_if_possible
+from .pipeline import (init_state, needs_processing, process_item, refresh_from_scan,
+                       unblock_if_possible)
 from .store import StateFileError, Store
 
 
@@ -47,8 +48,9 @@ def _run(args) -> int:
         except (StateFileError, OSError) as e:
             print(f"SCN-{t.item_id:04d}: file status bermasalah, dilewati ({e})", flush=True)
             continue
-        if s is None:
-            s = init_state(t)
+        fresh = init_state(t) if s is None else refresh_from_scan(s, t)
+        if fresh is not None:
+            s = fresh
             store.save(s)
         elif unblock_if_possible(s):
             store.save(s)

@@ -105,6 +105,24 @@ def needs_processing(state: ItemState, force: bool = False) -> bool:
     return force and state.status not in ("selesai", "sudah_diekspor", "pasangan_bermasalah")
 
 
+def untouched(state: ItemState) -> bool:
+    """Belum ada pekerjaan yang hilang bila status ini dibuat ulang: belum diproses/pasangan
+    bermasalah, tanpa anotasi, dan bukan pasangan pilihan manual (uid_diabaikan)."""
+    return (state.status in ("belum_diproses", "pasangan_bermasalah") and not state.annotations
+            and "uid_diabaikan" not in state.flags)
+
+
+def refresh_from_scan(state: ItemState, t: Triplet) -> ItemState | None:
+    """Foto yang belum dikerjakan mengikuti isi folder terbaru (mis. JSON yang menyusul, file
+    yang diganti atau dihapus). Mengembalikan status baru bila pasangannya berubah, selain itu None."""
+    if not untouched(state):
+        return None
+    fresh = init_state(t)
+    old = (state.photo, state.ref, state.json, sorted(state.flags), state.status, state.meta)
+    new = (fresh.photo, fresh.ref, fresh.json, sorted(fresh.flags), fresh.status, fresh.meta)
+    return None if old == new else fresh
+
+
 def unblock_if_possible(state: ItemState) -> bool:
     """Status lama yang `pasangan_bermasalah` hanya karena flag yang kini tidak memblokir
     (mis. ref_tidak_ada) dikembalikan ke `belum_diproses`. True bila berubah."""

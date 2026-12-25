@@ -46,9 +46,10 @@ def test_scan_dataset_pairs_and_flags(tmp_path):
 
 @pytest.mark.skipif(not REAL_DATASET.exists(), reason="dataset asli tidak ada")
 def test_real_dataset_tray003():
-    trip = scan_dataset(REAL_DATASET)
-    assert [t.item_id for t in trip] == [4, 167, 532, 612]
-    assert all(t.flags == [] for t in trip)
+    # Dataset asli terus bertambah: cukup pastikan rantai TRAY-003 tetap terpasang bersih.
+    trip = {t.item_id: t for t in scan_dataset(REAL_DATASET)}
+    assert {4, 167, 532, 612} <= set(trip)
+    assert all(trip[i].flags == [] for i in (4, 167, 532, 612))
 
 
 @pytest.mark.parametrize("text", [

@@ -155,6 +155,12 @@ class Store:
                 _replace(bak_tmp, bak)
         _replace(tmp, p)
 
+    def delete(self, item_id: int) -> None:
+        """Menghapus status dan cadangannya (.corrupt dibiarkan untuk diperiksa)."""
+        p = self._path(item_id)
+        for f in (p, p.with_name(p.name + ".bak")):
+            f.unlink(missing_ok=True)
+
     def _scan(self) -> tuple[list[ItemState], list[dict]]:
         if not self.dir.is_dir():
             return [], []

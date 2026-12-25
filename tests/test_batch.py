@@ -145,3 +145,18 @@ def test_batch_force_skips_sudah_diekspor(tmp_path, monkeypatch, capsys):
     before = store.load(4)
     assert batch.main(["--force"]) == 0
     assert store.load(4) == before
+
+
+def test_batch_repairs_blocked_state_when_json_arrives(tmp_path, monkeypatch):
+    root = _setup(tmp_path, monkeypatch)
+    from alat_anotasi.pairing import scan_dataset
+    from alat_anotasi.pipeline import init_state
+    from alat_anotasi.store import Store
+    store = Store(tmp_path / "ws")
+    t = scan_dataset(root)[0]
+    t.json, t.flags = None, ["json_tidak_ada"]
+    store.save(init_state(t))  # status lama: JSON belum ada saat pertama dipindai
+    assert store.load(4).status == "pasangan_bermasalah"
+    assert batch.main([]) == 0
+    st = store.load(4)
+    assert st.status not in ("pasangan_bermasalah", "belum_diproses") and st.annotations

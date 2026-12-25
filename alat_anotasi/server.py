@@ -20,7 +20,8 @@ from .export import export_coco
 from .pairing import Triplet, check_triplet, scan_dataset
 from .pinfile import PinFileError, load_pinfile
 from .pipeline import (_recompute_flags, compute_status, init_state, needs_processing,
-                       process_item, resegment, unblock_if_possible)
+                       process_item, refresh_from_scan, resegment, unblock_if_possible,
+                       untouched)
 from .segment import Segmenter
 from .store import Annotation, ItemState, StateFileError, Store
 
@@ -150,19 +151,37 @@ def create_app(store: Store, dataset_root: Path,
                 seg_holder.append(segmenter_factory())
             return seg_holder[0]
 
-    def rescan() -> None:
+    def rescan() -> dict:
+        """Menyamakan daftar dengan isi folder dataset. Foto yang belum dikerjakan (lihat
+        `untouched`) dibuat ulang bila pasangannya berubah, dan dihapus dari daftar bila semua
+        filenya sudah tidak ada. Foto yang sudah punya anotasi tidak pernah diubah di sini."""
+        n_new = n_updated = n_removed = 0
         with lock:
             triplets = scan_dataset(dataset_root)
+            seen = set()
             for t in triplets:
+                seen.add(t.item_id)
                 try:
                     st = store.load(t.item_id)
                 except (StateFileError, OSError):
                     continue  # file ada tetapi bermasalah: jangan ditimpa (lihat /api/broken)
                 if st is None:
                     store.save(init_state(t))
+                    n_new += 1
+                    continue
+                fresh = refresh_from_scan(st, t)
+                if fresh is not None:
+                    store.save(fresh)
+                    n_updated += 1
                 elif unblock_if_possible(st):
                     store.save(st)
+                    n_updated += 1
+            for st in store.all():
+                if st.item_id not in seen and untouched(st):
+                    store.delete(st.item_id)
+                    n_removed += 1
             classes[:] = _collect_classes(triplets)
+        return {"n_new": n_new, "n_updated": n_updated, "n_removed": n_removed}
 
     rescan()
 
@@ -457,6 +476,13 @@ def create_app(store: Store, dataset_root: Path,
             progress["running"] = False
             raise
         return {"started": True}
+
+    @app.post("/api/rescan")
+    def post_rescan():
+        # Selama batch berjalan, status bisa sedang ditulis batch: jangan dibuat ulang.
+        if progress["running"] or locks.active_pid(batch_lock, pid_alive) is not None:
+            return {"rescanned": False, "n_new": 0, "n_updated": 0, "n_removed": 0}
+        return {"rescanned": True, **rescan()}
 
     @app.get("/api/process")
     def get_process():

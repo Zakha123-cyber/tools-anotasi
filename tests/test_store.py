@@ -212,3 +212,15 @@ def test_meta_export_roundtrip(tmp_path):
     s.meta_export = {"at": "2026-12-25T10:00:00+07:00", "folder": "20261225-100000"}
     st.save(s)
     assert st.load(7).meta_export == s.meta_export
+
+
+def test_delete_removes_state_and_backup(tmp_path):
+    from alat_anotasi.store import ItemState, Store
+    s = Store(tmp_path)
+    st = ItemState(7, None, None, None, {}, None, None, [], "belum_diproses", [], "")
+    s.save(st)
+    s.save(st)  # membuat .bak
+    assert (s.dir / "00007.json.bak").exists()
+    s.delete(7)
+    assert s.load(7) is None and not (s.dir / "00007.json.bak").exists()
+    s.delete(7)  # tidak ada file: tidak error

@@ -684,3 +684,79 @@ def test_export_ulang_not_blocked_by_batch_lock(tmp_path):
     (tmp_path / "ws" / locks.BATCH_LOCK).write_text(str(__import__("os").getpid()), encoding="ascii")
     assert c.post("/api/export", json={"mode": "ulang"}).status_code == 200
     assert c.post("/api/export", json={"mode": "baru"}).status_code == 409
+
+
+def _json_path(ds):
+    return ds / config.JSON_DIR / "SCN-0004_coords.json"
+
+
+def test_json_added_later_unblocks_on_rescan(tmp_path):
+    """Foto masuk tanpa JSON (pasangan bermasalah); JSON menyusul -> rescan memperbaiki pasangannya."""
+    ds = tmp_path / "ds"
+    build_triplet(ds, INSIDE_PINS)
+    hidden = tmp_path / "json.bak"
+    _json_path(ds).rename(hidden)
+    store = Store(tmp_path / "ws")
+    c = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    st = c.get("/api/items/4").json()
+    assert st["status"] == "pasangan_bermasalah" and "json_tidak_ada" in st["flags"]
+    hidden.rename(_json_path(ds))
+    r = c.post("/api/rescan").json()
+    assert r["rescanned"] is True and r["n_updated"] == 1
+    st = c.get("/api/items/4").json()
+    assert st["status"] == "belum_diproses" and st["flags"] == []
+    assert st["json"] == str(_json_path(ds)) and st["meta"]["uid"] == "SCN-0004"
+
+
+def test_rescan_on_start_repairs_old_blocked_state(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    st = store.load(4)
+    st.json, st.status, st.flags, st.meta = None, "pasangan_bermasalah", ["json_tidak_ada"], {}
+    store.save(st)
+    c2 = TestClient(create_app(store, ds, FakeSegmenter, allowed_hosts=HOSTS))
+    assert c2.get("/api/items/4").json()["status"] == "belum_diproses"
+
+
+def test_rescan_keeps_worked_and_manual_states(tmp_path):
+    c, store, ds = make(tmp_path)  # sudah diproses: punya anotasi
+    _json_path(ds).unlink()
+    assert c.post("/api/rescan").json()["n_updated"] == 0
+    st = c.get("/api/items/4").json()
+    assert st["status"] != "pasangan_bermasalah" and st["annotations"]
+    # pasangan pilihan manual (uid_diabaikan) tidak dikembalikan ke pasangan otomatis
+    st = store.load(4)
+    st.annotations, st.status, st.flags = [], "belum_diproses", ["uid_diabaikan"]
+    store.save(st)
+    c.post("/api/rescan")
+    assert store.load(4).flags == ["uid_diabaikan"]
+
+
+def test_rescan_removes_untouched_item_whose_files_are_gone(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    for d in (config.PHOTO_DIR, config.REF_DIR, config.JSON_DIR):
+        for f in (ds / d).iterdir():
+            f.unlink()
+    r = c.post("/api/rescan").json()
+    assert r["n_removed"] == 1 and store.load(4) is None
+    assert c.get("/api/items").json() == []
+
+
+def test_rescan_keeps_worked_item_whose_files_are_gone(tmp_path):
+    c, store, ds = make(tmp_path)
+    for d in (config.PHOTO_DIR, config.REF_DIR, config.JSON_DIR):
+        for f in (ds / d).iterdir():
+            f.unlink()
+    assert c.post("/api/rescan").json()["n_removed"] == 0
+    assert store.load(4) is not None
+
+
+def test_rescan_skipped_while_batch_runs(tmp_path):
+    c, store, ds = make(tmp_path, process=False)
+    route = next(r for r in c.app.routes if getattr(r, "path", "") == "/api/process" and "GET" in r.methods)
+    progress = next(cell.cell_contents for cell in route.endpoint.__closure__
+                    if isinstance(cell.cell_contents, dict) and "running" in cell.cell_contents)
+    progress["running"] = True
+    try:
+        assert c.post("/api/rescan").json()["rescanned"] is False
+    finally:
+        progress["running"] = False

@@ -72,6 +72,8 @@ const List = {
 
   async show() {
     this.visible = true;
+    // Samakan dengan isi folder dataset (file yang baru ditambah/dihapus); bila gagal, daftar tetap dimuat.
+    await Api.call("POST", "/api/rescan", {}, { quiet: true });
     await this.fetch();
     if (this.visible) this.render();
     Process.poll();
