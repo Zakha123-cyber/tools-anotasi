@@ -119,10 +119,7 @@ Object.assign(Editor, {
         c.fillText(a.code, lx, ly);
       }
     }
-    if (sa) {
-      for (const p of sa.pos_extra) this.signMarker(c, v.toScreenX(p[0]), v.toScreenY(p[1]), "+", "#2fd35a");
-      for (const p of sa.neg_extra) this.signMarker(c, v.toScreenX(p[0]), v.toScreenY(p[1]), "−", "#ff4040");
-    }
+    // Klik Shift/Alt yang sudah diproses tidak digambar lagi; hanya klik yang sedang diproses yang tampil.
     const pc = this.pendingClick;
     if (pc) {
       const sign = pc.kind === "neg" ? "−" : "+";

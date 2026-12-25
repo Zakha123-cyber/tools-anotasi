@@ -129,6 +129,8 @@ sementara 72-77% piksel pucat (latar) per foto tetap di atas ambang.
 | Esc | batal |
 
 Shift+klik dan Alt+klik dipakai pada anotasi yang sedang terpilih (menambah atau mengurangi area mask).
+Klik-klik ini menumpuk (SAM memakai semuanya) tetapi tidak digambar di foto; jumlahnya tampil di panel "Anotasi terpilih".
+Tombol "Reset klik +/−" membuang semuanya dan membuat ulang polygon dari titiknya saja. Bila polygon menempel di biji yang salah, lebih cepat seret titiknya ke biji yang benar.
 "Edit polygon" menggeser simpul polygon; Enter menyimpan, Esc membatalkan.
 
 ## Penyelarasan manual dan Pasangan ulang

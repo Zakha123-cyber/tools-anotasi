@@ -146,7 +146,9 @@ Object.assign(Editor, {
     s.disabled = !editable;
     $("sel-flags").replaceChildren(...a.flags.map((f) => el("span", { class: "tag flag", text: flagLabel(f) })));
     const src = a.source === "manual" ? "ditambah manual" : "titik JSON";
-    const extra = a.pos_extra.length || a.neg_extra.length ? ` · refine +${a.pos_extra.length} / −${a.neg_extra.length}` : "";
+    const nExtra = a.pos_extra.length + a.neg_extra.length;
+    const extra = nExtra ? ` · klik tambahan +${a.pos_extra.length} / −${a.neg_extra.length}` : "";
+    $("btn-reset-refine").disabled = !editable || !nExtra;
     $("sel-info").textContent = `${src} · titik (${Math.round(a.point[0])}, ${Math.round(a.point[1])})${extra}${a.polygon ? "" : " · tanpa polygon"}`;
     $("btn-delete").disabled = !editable;
     $("btn-editpoly2").disabled = !editable || !a.polygon;

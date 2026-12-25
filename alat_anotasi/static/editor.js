@@ -62,6 +62,7 @@ const Editor = {
     $("btn-ref").addEventListener("click", () => this.toggleRef());
     $("btn-align").addEventListener("click", () => this.startAlign());
     $("btn-delete").addEventListener("click", () => this.deleteSelected());
+    $("btn-reset-refine").addEventListener("click", () => this.resetRefine());
     $("btn-done").addEventListener("click", () => this.markDoneAndNext());
     $("btn-undone").addEventListener("click", () => this.reopen());
     $("btn-pair").addEventListener("click", () => this.savePair());
@@ -348,6 +349,15 @@ const Editor = {
     await this.mutate("POST", this.annPath(this.sel) + "/refine", kind === "pos" ? { pos: [[x, y]] } : { neg: [[x, y]] });
     this.pendingClick = null;
     this.redraw();
+  },
+
+  // Membuang klik Shift/Alt tersimpan: kirim ulang titik yang sama (server mengosongkan klik tambahan).
+  async resetRefine() {
+    const a = this.ann(this.sel);
+    if (!a || !(a.pos_extra.length || a.neg_extra.length)) return;
+    if (!this.guardEditable()) return;
+    if (Api.mutating) { UI.info("Tunggu, perubahan sebelumnya masih diproses."); return; }
+    await this.movePoint(a.aid, a.point[0], a.point[1]);
   },
 
   async addAnnotation(x, y) {
