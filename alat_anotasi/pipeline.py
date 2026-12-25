@@ -64,9 +64,12 @@ def _recompute_flags(state: ItemState) -> None:
         by_id[aid].flags.extend(fl)
 
 
-def _status(state: ItemState) -> str:
+def compute_status(state: ItemState) -> str:
     attention = state.flags or any(a.flags for a in state.annotations)
     return "perlu_perhatian" if attention else "belum_dicek"
+
+
+_status = compute_status
 
 
 def process_item(state: ItemState, segmenter: Segmenter,
@@ -102,7 +105,7 @@ def process_item(state: ItemState, segmenter: Segmenter,
             anns.append(a)
     state.annotations = anns + manual
     _recompute_flags(state)
-    state.status = _status(state)
+    state.status = compute_status(state)
     return state
 
 
