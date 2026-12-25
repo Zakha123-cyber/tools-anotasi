@@ -49,3 +49,38 @@ def test_real_dataset_tray003():
     trip = scan_dataset(REAL_DATASET)
     assert [t.item_id for t in trip] == [4, 167, 532, 612]
     assert all(t.flags == [] for t in trip)
+
+
+@pytest.mark.parametrize("text", [
+    '{"uid":4,"resolution":{"width":10,"height":10},"pinpoints":[]}',
+    '{"uid":"SCN-0004","resolution":{"width":10,"height":10},"pinpoints":null}',
+    '[1, 2, 3]',
+    'bukan json',
+    '{"uid":"SCN-0004","resolution":{"width":10,"height":10},"pinpoints":[5]}',
+    '{"uid":"SCN-0004","resolution":{"width":10,"height":10},"pinpoints":'
+    '[{"index":1,"class_name":"a","code":"A","x_px":"10","y_px":2}]}',
+    '{"uid":"SCN-0004","resolution":null,"pinpoints":[]}',
+    '{"uid":"SCN-0004","pinpoints":[]}',
+])
+def test_load_pinfile_rejects_bad_shapes(tmp_path, text):
+    from alat_anotasi.pinfile import PinFileError
+    p = tmp_path / "SCN-0004_coords.json"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(PinFileError):
+        load_pinfile(p)
+    assert issubclass(PinFileError, ValueError)
+
+
+def test_scan_dataset_flags_corrupt_json(tmp_path):
+    from alat_anotasi import config
+    for d in (config.PHOTO_DIR, config.REF_DIR, config.JSON_DIR):
+        (tmp_path / d).mkdir()
+    for i in (4, 5, 6):
+        (tmp_path / config.PHOTO_DIR / f"SCN_{i:03d}.jpg").write_bytes(b"x")
+        (tmp_path / config.REF_DIR / f"SCN-{i:04d}_ref.png").write_bytes(b"x")
+    j = tmp_path / config.JSON_DIR
+    (j / "SCN-0004_coords.json").write_text('{"uid":4,"resolution":{"width":1,"height":1},"pinpoints":[]}')
+    (j / "SCN-0005_coords.json").write_text('{"uid":"SCN-0005","resolution":{"width":1,"height":1},"pinpoints":null}')
+    (j / "SCN-0006_coords.json").write_text('[]')
+    trip = {t.item_id: t for t in scan_dataset(tmp_path)}
+    assert all(trip[i].flags == ["json_rusak"] for i in (4, 5, 6))

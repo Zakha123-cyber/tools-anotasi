@@ -16,6 +16,12 @@ SMALL_RATIO = 0.25
 LARGE_RATIO = 4.0
 MIN_POLYS_FOR_SIZE = 3
 OVERLAP_IOU = 0.3
+# `titik_di_latar`: rata-rata patch lingkaran radius BG_RADIUS di sekitar titik terang (V HSV)
+# dan pucat (S HSV). V dikalibrasi pada foto TRAY-003 (lihat README): 0.85 menandai satu pin
+# yang polygonnya benar (V 219), jadi dinaikkan ke 0.88.
+BG_RADIUS = 4
+BG_V_FRAC = 0.88
+BG_S_FRAC = 0.12
 
 
 class Segmenter(Protocol):
@@ -139,6 +145,22 @@ def _iou(a: list[float], b: list[float]) -> float:
     mb = _raster(b, x0, y0, x1 - x0, y1 - y0)
     union = np.logical_or(ma, mb).sum()
     return float(np.logical_and(ma, mb).sum() / union) if union else 0.0
+
+
+def on_background(hsv: np.ndarray, point: tuple[float, float]) -> bool:
+    """True bila patch di sekitar titik terlihat seperti latar putih (terang dan tidak berwarna)."""
+    h, w = hsv.shape[:2]
+    x, y = int(round(point[0])), int(round(point[1]))
+    r = BG_RADIUS
+    x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(w, x + r + 1), min(h, y + r + 1)
+    if x0 >= x1 or y0 >= y1:
+        return False
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    disk = (xx - x) ** 2 + (yy - y) ** 2 <= r * r
+    if not disk.any():
+        return False
+    patch = hsv[y0:y1, x0:x1][disk]
+    return bool(patch[:, 2].mean() > BG_V_FRAC * 255 and patch[:, 1].mean() < BG_S_FRAC * 255)
 
 
 def flag_annotations(polys: dict[str, list[float] | None]) -> dict[str, list[str]]:

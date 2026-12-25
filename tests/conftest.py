@@ -27,12 +27,15 @@ import json
 
 import pytest
 
+# Latar sintetis abu-abu (V=200): di bawah ambang `titik_di_latar`, jadi tidak memicu flag itu.
+BG = 200
+
 H_TRUE = np.array([[1.33, 0.02, -8.0], [-0.01, 1.48, 12.0], [0, 0, 1]], float)
 
 
 def make_ref(seed=1, size=1408):
     rng = np.random.default_rng(seed)
-    img = np.full((size, size), 225, np.uint8)
+    img = np.full((size, size), BG, np.uint8)
     for _ in range(1500):
         c = (int(rng.integers(0, size)), int(rng.integers(0, size)))
         ax = (int(rng.integers(6, 30)), int(rng.integers(6, 30)))
@@ -53,9 +56,9 @@ def build_triplet(root, pins, blank_ref=False, item_id=4):
     for d in (config.PHOTO_DIR, config.REF_DIR, config.JSON_DIR):
         (root / d).mkdir(parents=True, exist_ok=True)
     ref = make_ref()
-    photo = cv2.warpPerspective(ref, H_TRUE, (1728, 1728), borderValue=225)
+    photo = cv2.warpPerspective(ref, H_TRUE, (1728, 1728), borderValue=BG)
     if blank_ref:
-        ref = np.full_like(ref, 225)
+        ref = np.full_like(ref, BG)
     n = f"{item_id:04d}"
     cv2.imwrite(str(root / config.PHOTO_DIR / f"SCN_{n[1:]}.jpg"), photo)
     cv2.imwrite(str(root / config.REF_DIR / f"SCN-{n}_ref.png"), ref)

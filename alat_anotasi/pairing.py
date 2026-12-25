@@ -3,7 +3,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config
-from .pinfile import load_pinfile
+from .pinfile import PinFileError, load_pinfile
+
+# Flag foto yang membuat status `pasangan_bermasalah`. Flag lain (ref_tidak_ada, uid_diabaikan,
+# penyelarasan_meragukan) hanya informasi.
+BLOCKING_FLAGS = ("foto_tidak_ada", "json_tidak_ada", "uid_tidak_cocok", "json_rusak")
+# Flag yang tidak membuat foto `perlu_perhatian` setelah diproses.
+INFO_FLAGS = ("ref_tidak_ada", "uid_diabaikan")
 
 
 @dataclass
@@ -39,19 +45,30 @@ def scan_dataset(root: Path) -> list[Triplet]:
     jsons = _index(root / config.JSON_DIR)
     result = []
     for i in sorted(set(photos) | set(refs) | set(jsons)):
-        t = Triplet(i, photos.get(i), refs.get(i), jsons.get(i))
-        if t.photo is None:
-            t.flags.append("foto_tidak_ada")
-        if t.ref is None:
-            t.flags.append("ref_tidak_ada")
-        if t.json is None:
-            t.flags.append("json_tidak_ada")
-        else:
-            try:
-                uid = load_pinfile(t.json).uid
-                if extract_id(uid) != i:
-                    t.flags.append("uid_tidak_cocok")
-            except (ValueError, KeyError, OSError):
-                t.flags.append("uid_tidak_cocok")
-        result.append(t)
+        result.append(check_triplet(Triplet(i, photos.get(i), refs.get(i), jsons.get(i))))
     return result
+
+
+def check_triplet(t: Triplet, manual: bool = False) -> Triplet:
+    """Mengisi t.flags. manual=True: pasangan dipilih pengguna, UID berbeda hanya dicatat
+    sebagai `uid_diabaikan` (tidak memblokir)."""
+    t.flags = []
+    if t.photo is None:
+        t.flags.append("foto_tidak_ada")
+    if t.ref is None:
+        t.flags.append("ref_tidak_ada")
+    if t.json is None:
+        t.flags.append("json_tidak_ada")
+    else:
+        try:
+            uid = load_pinfile(t.json).uid
+        except (PinFileError, OSError):
+            t.flags.append("json_rusak")
+        else:
+            if extract_id(uid) != t.item_id:
+                t.flags.append("uid_diabaikan" if manual else "uid_tidak_cocok")
+    return t
+
+
+def is_blocked(flags: list[str]) -> bool:
+    return any(f in BLOCKING_FLAGS for f in flags)

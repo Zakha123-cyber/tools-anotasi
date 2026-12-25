@@ -5,13 +5,16 @@ import cv2
 import numpy as np
 
 from .align import AlignResult, align_images, map_points
-from .pairing import Triplet
-from .pinfile import load_pinfile
-from .segment import Segmenter, flag_annotations, mask_to_polygon
+from .pairing import INFO_FLAGS, Triplet, is_blocked
+from .pinfile import PinFileError, load_pinfile
+from .segment import Segmenter, flag_annotations, mask_to_polygon, on_background
 from .store import Annotation, ItemState
 
 OUT_OF_PHOTO = "di_luar_foto"
+ON_BACKGROUND = "titik_di_latar"
 BAD_ALIGN = "penyelarasan_meragukan"
+JSON_BAD = "json_rusak"
+NO_REF_REASON = "foto ref tidak ada, pakai Selaraskan manual"
 
 
 def _s(p) -> str | None:
@@ -24,12 +27,32 @@ def init_state(t: Triplet) -> ItemState:
     if t.json is not None:
         try:
             meta = load_pinfile(t.json).meta
-        except (ValueError, KeyError, OSError):
-            if "uid_tidak_cocok" not in flags:
-                flags.append("uid_tidak_cocok")
-    status = "pasangan_bermasalah" if flags else "belum_diproses"
+        except (PinFileError, OSError):
+            if JSON_BAD not in flags:
+                flags.append(JSON_BAD)
+    status = "pasangan_bermasalah" if is_blocked(flags) else "belum_diproses"
     return ItemState(t.item_id, _s(t.photo), _s(t.ref), _s(t.json), meta, None, None,
                      [], status, flags, "")
+
+
+_hsv_cache: dict = {}
+
+
+def _photo_hsv(path: str | None) -> np.ndarray | None:
+    """HSV foto untuk flag `titik_di_latar`; satu foto terakhir disimpan di memori."""
+    if not path:
+        return None
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _hsv_cache.get("key") != key:
+        img = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV) if img is not None else None
+        _hsv_cache.clear()
+        _hsv_cache.update(key=key, hsv=hsv)
+    return _hsv_cache["hsv"]
 
 
 def _photo_size(path: str) -> list[int] | None:
@@ -53,6 +76,7 @@ def _recompute_flags(state: ItemState) -> None:
     size = state.photo_size
     polys = {}
     by_id = {a.aid: a for a in state.annotations}
+    hsv = _photo_hsv(state.photo) if state.annotations else None
     for a in state.annotations:
         out = size is not None and not _inside(a.point, size)
         a.flags = [OUT_OF_PHOTO] if out else []
@@ -60,16 +84,34 @@ def _recompute_flags(state: ItemState) -> None:
             a.polygon = None
         else:
             polys[a.aid] = a.polygon
+            if hsv is not None and on_background(hsv, a.point):
+                a.flags.append(ON_BACKGROUND)
     for aid, fl in flag_annotations(polys).items():
         by_id[aid].flags.extend(fl)
 
 
 def compute_status(state: ItemState) -> str:
-    attention = state.flags or any(a.flags for a in state.annotations)
+    attention = any(f not in INFO_FLAGS for f in state.flags) or any(a.flags for a in state.annotations)
     return "perlu_perhatian" if attention else "belum_dicek"
 
 
 _status = compute_status
+
+
+def needs_processing(state: ItemState, force: bool = False) -> bool:
+    """Foto yang diambil batch: `belum_diproses`, atau (force) semua kecuali selesai/bermasalah."""
+    if state.status == "belum_diproses":
+        return True
+    return force and state.status not in ("selesai", "pasangan_bermasalah")
+
+
+def unblock_if_possible(state: ItemState) -> bool:
+    """Status lama yang `pasangan_bermasalah` hanya karena flag yang kini tidak memblokir
+    (mis. ref_tidak_ada) dikembalikan ke `belum_diproses`. True bila berubah."""
+    if state.status == "pasangan_bermasalah" and not is_blocked(state.flags):
+        state.status = "belum_diproses"
+        return True
+    return False
 
 
 def process_item(state: ItemState, segmenter: Segmenter,
@@ -80,14 +122,19 @@ def process_item(state: ItemState, segmenter: Segmenter,
         return state
     try:
         pf = load_pinfile(Path(state.json))
-    except (ValueError, KeyError, OSError, TypeError):
-        if "uid_tidak_cocok" not in state.flags:
-            state.flags.append("uid_tidak_cocok")
+    except (PinFileError, OSError):
+        if JSON_BAD not in state.flags:
+            state.flags.append(JSON_BAD)
         state.status = "pasangan_bermasalah"
         return state
 
     state.photo_size = _photo_size(state.photo)
-    res = align_result if align_result is not None else align_images(Path(state.ref), Path(state.photo), pf.pins)
+    if align_result is not None:
+        res = align_result
+    elif state.ref is None:
+        res = AlignResult(None, 0, 0, False, NO_REF_REASON, "auto")
+    else:
+        res = align_images(Path(state.ref), Path(state.photo), pf.pins)
     state.align = asdict(res)
     state.flags = [f for f in state.flags if f != BAD_ALIGN]
     if not res.ok:

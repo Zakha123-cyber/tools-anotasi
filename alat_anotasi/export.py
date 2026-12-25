@@ -21,7 +21,10 @@ def _new_dir(out_root: Path) -> Path:
     return path
 
 
-def export_coco(store: Store, out_root: Path, only_done: bool = True) -> Path:
+def export_coco(store: Store, out_root: Path, only_done: bool = True,
+                stats: dict | None = None) -> Path:
+    """Ekspor COCO per split. Bila `stats` diberikan, diisi jumlah anotasi tanpa polygon yang
+    dilewati (`n_skipped_annotations`) dan foto yang filenya hilang (`n_missing_photos`)."""
     out = _new_dir(Path(out_root))
     notes_unknown: list[str] = []
     notes_skipped: list[str] = []
@@ -114,4 +117,6 @@ def export_coco(store: Store, out_root: Path, only_done: bool = True) -> Path:
         if notes:
             lines += ["", f"{title}:"] + [f"  - {n}" for n in notes]
     (out / "export_report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if stats is not None:
+        stats.update(n_skipped_annotations=len(notes_skipped), n_missing_photos=len(notes_missing))
     return out
