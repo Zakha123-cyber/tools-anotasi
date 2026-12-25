@@ -24,13 +24,15 @@ Object.assign(Editor, {
     this.renderNotice();
     this.renderRepair();
     const editable = this.editable();
-    const done = st.status === "selesai";
-    $("btn-done").disabled = !editable;
+    const exported = st.status === "sudah_diekspor";
+    const done = st.status === "selesai" || exported;
+    $("btn-done").disabled = !editable && !exported;
     $("btn-done").textContent = done ? "Ke foto berikutnya yang belum selesai (Enter)" : "Tandai selesai & berikutnya (Enter)";
     $("btn-undone").hidden = !done;
+    $("btn-undone").textContent = exported ? "Buka untuk diedit lagi" : "Buka lagi untuk diedit";
     $("btn-add").disabled = !editable;
     $("btn-editpoly").disabled = !editable;
-    $("btn-align").disabled = st.status === "pasangan_bermasalah" || !st.json;
+    $("btn-align").disabled = st.status === "pasangan_bermasalah" || exported || !st.json;
     this.renderMeta();
     this.renderNewClassOptions();
     this.renderSelected();
@@ -48,6 +50,11 @@ Object.assign(Editor, {
     if (p && p.running) {
       kind = "info";
       parts.push(el("p", { text: `Sedang memproses foto ${Math.min(p.done + 1, p.total)} dari ${p.total}${p.current != null ? ` (ID ${p.current})` : ""}…` }));
+    } else if (st.status === "sudah_diekspor") {
+      const me = st.meta_export || {};
+      const when = me.at ? me.at.replace("T", " ").slice(0, 16) : "";
+      kind = "info";
+      parts.push(el("p", { text: `Foto ini sudah diekspor${when ? ` (${when}${me.folder ? `, folder ${me.folder}` : ""})` : ""} dan hanya bisa dilihat. Klik “Buka untuk diedit lagi” bila perlu mengubahnya.` }));
     } else if (st.status === "belum_diproses") {
       parts.push(el("p", { text: "Foto ini belum diproses, jadi anotasi belum bisa diedit." }),
         st.ref ? null : el("p", { text: "Foto ref tidak ada: penyelarasan otomatis tidak bisa dilakukan. Pakai Selaraskan manual dengan titik JSON." }),

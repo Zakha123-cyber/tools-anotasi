@@ -254,7 +254,7 @@ const Editor = {
 
   async markDoneAndNext() {
     if (!this.st || !this.canLeave()) return;
-    if (this.st.status !== "selesai") {
+    if (this.st.status !== "selesai" && this.st.status !== "sudah_diekspor") {
       if (!this.guardEditable()) return;
       if (!this.confirmIncomplete()) return;
       const r = await this.mutate("POST", "/status", { status: "selesai" });
@@ -267,7 +267,7 @@ const Editor = {
     const i = o.findIndex((x) => x.item_id === id);
     const after = o.slice(i + 1).concat(o.slice(0, Math.max(i, 0)));
     const next = after.find((x) => x.status === "perlu_perhatian" || x.status === "belum_dicek")
-      || after.find((x) => x.status !== "selesai");
+      || after.find((x) => x.status !== "selesai" && x.status !== "sudah_diekspor");
     if (next) {
       location.hash = `#/foto/${next.item_id}`;
     } else {
@@ -296,6 +296,11 @@ const Editor = {
   },
 
   async reopen() {
+    if (this.st && this.st.status === "sudah_diekspor") {
+      if (!window.confirm("Foto ini sudah diekspor/diunggah. Setelah diedit, hapus versi lamanya di Roboflow lalu unggah ulang.")) return;
+      await this.mutate("POST", "/status", { status: "selesai" });
+      return;
+    }
     await this.mutate("POST", "/status", { status: "belum_dicek" });
   },
 
@@ -311,6 +316,10 @@ const Editor = {
     }
     if (this.st.status === "pasangan_bermasalah") {
       UI.showError("Pasangan file bermasalah. Pilih ulang pasangan file di panel kanan dulu.");
+      return false;
+    }
+    if (this.st.status === "sudah_diekspor") {
+      UI.showError("Foto ini sudah diekspor dan hanya bisa dilihat. Klik “Buka untuk diedit lagi” bila perlu mengubahnya.");
       return false;
     }
     return true;
@@ -474,6 +483,7 @@ const Editor = {
   startAlign() {
     if (!this.st) return;
     if (this.mode === "align") { this.cancelMode(); return; }
+    if (this.st.status === "sudah_diekspor") { this.guardEditable(); return; }
     if (this.st.status === "pasangan_bermasalah") {
       UI.showError("Pasangan file bermasalah, perbaiki pasangan dulu.");
       return;

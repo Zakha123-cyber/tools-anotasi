@@ -104,7 +104,7 @@ const List = {
       if (this.group && tray !== lastTray) {
         lastTray = tray;
         const inTray = this.items.filter((x) => (x.tray_group_id || null) === tray);
-        const done = inTray.filter((x) => x.status === "selesai").length;
+        const done = inTray.filter((x) => (x.status === "selesai" || x.status === "sudah_diekspor")).length;
         tbody.append(el("tr", { class: "group" }, el("td", {
           colspan: "9", text: `${tray || "Tanpa tray"} · ${inTray.length} foto · ${done} selesai`,
         })));
@@ -164,17 +164,18 @@ const List = {
   },
 
   async exportData() {
-    const onlyDone = document.getElementById("sel-export").value === "done";
-    const r = await Api.call("POST", "/api/export", { only_done: onlyDone }, { mutate: true });
+    const mode = document.getElementById("sel-export").value;
+    const r = await Api.call("POST", "/api/export", { mode }, { mutate: true });
     if (!r) return;
     const box = document.getElementById("export-box");
     const close = el("button", { type: "button", class: "close", title: "Tutup", "aria-label": "Tutup", text: "×" });
     close.addEventListener("click", () => { box.hidden = true; });
     const summary = r.n_images
       ? `Ekspor selesai: ${r.n_images} foto, ${r.n_annotations} anotasi.`
-      : onlyDone
-        ? "Tidak ada foto yang diekspor: belum ada foto berstatus Selesai."
-        : "Tidak ada foto yang diekspor.";
+      : mode === "baru"
+        ? "Tidak ada foto yang diekspor: belum ada foto baru berstatus Selesai."
+        : "Tidak ada foto yang diekspor: belum ada foto berstatus Selesai atau Sudah diekspor.";
+    const marked = r.n_marked ? `${r.n_marked} foto ditandai “Sudah diekspor”.` : "";
     const nSkip = r.n_skipped_annotations || 0, nMiss = r.n_missing_photos || 0;
     const warns = [];
     if (nSkip) warns.push(`${nSkip} anotasi tanpa polygon dilewati (tidak ikut diekspor).`);
@@ -185,9 +186,12 @@ const List = {
     box.setAttribute("role", warns.length ? "alert" : "status");
     box.replaceChildren(el("div", { class: "export-row" },
       el("div", {}, el("div", { text: summary }),
+        marked ? el("div", { text: marked }) : null,
         ...warns.map((w) => el("p", { class: "export-warn", text: w })),
         el("div", { class: "small" }, "Lokasi: ", el("code", { class: "path", text: r.path }))),
       close));
     box.hidden = false;
+    await this.fetch();
+    if (this.visible) this.render();
   },
 };

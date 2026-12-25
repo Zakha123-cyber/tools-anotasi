@@ -78,7 +78,8 @@ Server hanya menerima akses dari `127.0.0.1` atau `localhost`. Selama berjalan, 
 3. **Enter**: menandai foto `selesai` dan membuka foto berikutnya yang perlu dicek. Bila foto masih punya anotasi
    tanpa polygon (mis. mask kosong atau titik di luar foto) atau titik JSON yang tidak punya anotasi (mis. penyelarasan
    gagal atau anotasi dihapus), muncul konfirmasi berisi jumlahnya. Anotasi tanpa polygon tidak ikut diekspor.
-4. **Ekspor**: tombol "Ekspor" di halaman daftar (bawaan hanya foto `selesai`).
+4. **Ekspor**: tombol "Ekspor" di halaman daftar. Bawaan "Foto baru saja": hanya foto `selesai` yang diekspor, lalu
+   otomatis menjadi `sudah_diekspor` (lihat "Ekspor dan unggah ke Roboflow").
 
 Arti status:
 
@@ -88,7 +89,8 @@ Arti status:
 | `belum_diproses` | belum dijalankan penyelarasan + SAM |
 | `perlu_perhatian` | ada anotasi ber-flag (mis. mask kosong/terlalu kecil/besar, di luar foto, titik di latar, tumpang tindih) atau penyelarasan meragukan |
 | `belum_dicek` | sudah diproses, tidak ada flag, belum Anda tandai |
-| `selesai` | sudah Anda setujui; ikut diekspor |
+| `selesai` | sudah Anda setujui; ikut diekspor berikutnya |
+| `sudah_diekspor` | sudah tertulis di sebuah folder ekspor (diberi tanda otomatis oleh ekspor, tidak bisa diatur tangan); hanya bisa dilihat |
 
 Flag foto:
 
@@ -160,6 +162,41 @@ export/20261225-143210/
   test/   _annotations.coco.json  + gambar
 ```
 
+### Dua mode ekspor
+
+Pilihan di sebelah tombol "Ekspor":
+
+- **Foto baru saja** (bawaan): hanya foto `selesai`. Setelah ekspor berhasil, tiap foto yang benar-benar tertulis
+  (gambar tersalin dan masuk `images`) menjadi `sudah_diekspor`, dan waktu serta nama folder ekspornya dicatat
+  (`meta_export` di file status). Foto yang dilewati (file foto hilang, duplikat, atau file status bermasalah)
+  tidak ditandai. Pesan hasil menyebut berapa foto yang ditandai "Sudah diekspor".
+- **Ekspor ulang semua (Selesai + Sudah diekspor)**: mengekspor kedua status dan tidak mengubah status apa pun.
+  Foto dengan status lain tidak pernah ikut diekspor.
+
+API: `POST /api/export` dengan `{"mode": "baru"}` (bawaan) atau `{"mode": "ulang"}`; bentuk lama
+`{"only_done": true|false}` masih diterima (true = baru, false = ulang). Jawabannya menambahkan `n_marked`.
+
+### Foto sudah diekspor
+
+Foto `sudah_diekspor` hanya bisa dilihat: semua perubahan anotasi, Selaraskan manual, Pasangan ulang, dan proses ulang
+ditolak (batch terminal dan tombol proses juga melewatinya). Di editor tampil keterangan "hanya bisa dilihat" dan alat
+edit dinonaktifkan. Enter dan "berikutnya yang belum selesai" melewatinya.
+
+Untuk mengubahnya, klik **Buka untuk diedit lagi** dan setujui konfirmasi ("Foto ini sudah diekspor/diunggah. Setelah
+diedit, hapus versi lamanya di Roboflow lalu unggah ulang."). Foto kembali `selesai`, jadi ikut ekspor baru berikutnya;
+catatan `meta_export` lama tetap tersimpan sebagai riwayat. Filter "Sudah diekspor" tersedia di halaman daftar.
+
+### Unggah bertahap ke Roboflow
+
+Ekspor → unggah folder → ulangi untuk foto baru:
+
+1. Tandai foto yang selesai direview sebagai `selesai`.
+2. Klik "Ekspor" dengan mode "Foto baru saja"; foto yang tertulis menjadi `sudah_diekspor`.
+3. Unggah folder `export/<waktu>/` (tiap split) ke Roboflow.
+4. Setelah mereview foto berikutnya, ulangi dari langkah 1. Ekspor berisi foto baru saja, jadi tidak ada foto dobel di Roboflow.
+5. Bila sebuah foto yang sudah diunggah harus diperbaiki: "Buka untuk diedit lagi", edit, tandai `selesai`, ekspor baru,
+   dan hapus versi lamanya di Roboflow sebelum mengunggah yang baru.
+
 Pembagian mengikuti `rekomendasi_split` pada JSON. Koordinat berada di bingkai foto dataset.
 Setelah ekspor, halaman daftar menampilkan jumlah anotasi tanpa polygon yang dilewati dan foto yang filenya hilang
 (kotak kuning bila lebih dari nol); rinciannya ada di `export_report.txt` di folder ekspor.
@@ -185,7 +222,7 @@ lebih kecil, set_image lebih cepat, kualitas setara. Bobot disimpan di `models/`
 .venv\Scripts\python -m alat_anotasi.batch [--ids 4 167] [--force]
 ```
 
-Memproses foto `belum_diproses` (dengan `--force` juga `perlu_perhatian` dan `belum_dicek`; `selesai` dan
+Memproses foto `belum_diproses` (dengan `--force` juga `perlu_perhatian` dan `belum_dicek`; `selesai`, `sudah_diekspor` dan
 `pasangan_bermasalah` tidak pernah) tanpa membuka browser, lalu menyimpan status ke `workspace/items/`. Tiap foto dimuat
 ulang tepat sebelum diproses; foto yang statusnya sudah berubah dilewati (`dilewati`). Bila satu foto gagal, dicetak
 `[i/n] SCN-xxxx: GAGAL — <pesan>`, foto lain tetap diproses, dan kode keluar 1.
@@ -208,7 +245,7 @@ dan colokkan charger; proses berhenti bila laptop tidur.
 ## Catatan dan keterbatasan
 
 - Memproses ulang (`--force` atau "Selaraskan manual") membangun ulang anotasi titik JSON foto itu dan menimpa koreksinya
-  (anotasi yang ditambah manual tetap ada). Batch (`--force` maupun tombol) tidak pernah memproses foto `selesai`;
+  (anotasi yang ditambah manual tetap ada). Batch (`--force` maupun tombol) tidak pernah memproses foto `selesai` atau `sudah_diekspor`;
   "Selaraskan manual" memproses ulang foto `selesai` setelah konfirmasi, dan foto itu kembali perlu dicek.
 - File status disimpan atomik dengan cadangan `workspace\items\<id>.json.bak`. Bila file status rusak, cadangan dipakai;
   bila cadangan juga rusak, file rusak diganti nama menjadi `.json.corrupt` dan foto diinisialisasi ulang dari dataset.

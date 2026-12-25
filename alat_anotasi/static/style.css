@@ -137,6 +137,7 @@ body.in-editor #messages {
 .st-perlu_perhatian { background: #d79a2b; color: #1b1300; }
 .st-belum_dicek { background: #2f6bc9; color: #fff; }
 .st-selesai { background: #2f8f5b; color: #fff; }
+.st-sudah_diekspor { background: #6a4fb8; color: #fff; }
 .st-pasangan_bermasalah { background: #b8393a; color: #fff; }
 .badge.st-none { display: none; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }

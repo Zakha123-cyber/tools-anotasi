@@ -6,9 +6,10 @@ const STATUS_LABEL = {
   perlu_perhatian: "Perlu perhatian",
   belum_dicek: "Belum dicek",
   selesai: "Selesai",
+  sudah_diekspor: "Sudah diekspor",
   pasangan_bermasalah: "Pasangan bermasalah",
 };
-const STATUS_ORDER = ["perlu_perhatian", "belum_dicek", "belum_diproses", "pasangan_bermasalah", "selesai"];
+const STATUS_ORDER = ["perlu_perhatian", "belum_dicek", "belum_diproses", "pasangan_bermasalah", "selesai", "sudah_diekspor"];
 
 const FLAG_LABEL = {
   di_luar_foto: "Di luar foto",
@@ -28,7 +29,7 @@ const FLAG_LABEL = {
 
 const statusLabel = (s) => STATUS_LABEL[s] || s;
 const flagLabel = (f) => FLAG_LABEL[f] || f;
-const NOT_EDITABLE = ["belum_diproses", "pasangan_bermasalah"];
+const NOT_EDITABLE = ["belum_diproses", "pasangan_bermasalah", "sudah_diekspor"];
 
 // Warna jenuh/kontras yang terbaca di atas biji krem/hijau; merah disisihkan untuk tanda flag.
 const PALETTE = ["#00e5ff", "#ff2bd6", "#2f6bff", "#ff8c1a", "#b277ff", "#39ff14",
