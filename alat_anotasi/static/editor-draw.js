@@ -131,8 +131,19 @@ Object.assign(Editor, {
     const pp = this.pendingPoint;
     if (pp) this.busySpinner(c, v.toScreenX(pp.x), v.toScreenY(pp.y));
     if (this.mode === "editpoly" && this.editPoly) {
-      const p = this.editPoly;
+      const p = this.editPoly, n = p.length / 2;
+      // Bulatan kecil di tengah tiap sisi: tanda bahwa sisi bisa diklik untuk menambah simpul.
       c.lineWidth = 1.5;
+      for (let k = 0; k < n; k++) {
+        const j = (k + 1) % n;
+        const mx = v.toScreenX((p[2 * k] + p[2 * j]) / 2), my = v.toScreenY((p[2 * k + 1] + p[2 * j + 1]) / 2);
+        c.beginPath();
+        c.arc(mx, my, 3, 0, Math.PI * 2);
+        c.fillStyle = "rgba(255,255,255,0.35)";
+        c.fill();
+        c.strokeStyle = "rgba(0,0,0,0.8)";
+        c.stroke();
+      }
       for (let i = 0; i < p.length; i += 2) {
         const x = v.toScreenX(p[i]), y = v.toScreenY(p[i + 1]);
         c.fillStyle = "#ffffff";

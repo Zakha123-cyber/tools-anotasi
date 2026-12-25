@@ -3,6 +3,8 @@
 
 const HIT_PX = 8;      // radius klik titik anotasi, piksel layar
 const VERTEX_PX = 7;   // radius klik simpul polygon, piksel layar
+const EDGE_PX = 6;     // jarak klik ke sisi polygon untuk menambah simpul, piksel layar
+const MIN_VERTICES = 3;
 const PIN_PX = 10;     // radius klik pin pada foto ref
 const FLAG_RED = "#ff2626";
 const STAGE_BG = "#2a2b2e";
@@ -39,6 +41,7 @@ const Editor = {
       canPan: (e, sx, sy) => this.photoEmpty(e, sx, sy),
       hover: (e, sx, sy) => this.photoHover(sx, sy),
     });
+    this.pv.cv.addEventListener("contextmenu", (e) => this.photoContext(e));
     attachCanvas(this.rv, {
       changed: () => this.redraw(),
       down: (e, sx, sy) => this.refDown(e, sx, sy),
@@ -616,26 +619,90 @@ const Editor = {
     return best;
   },
 
+  // Sisi polygon terdekat (dalam EDGE_PX) → { at: indeks sisipan dalam array datar, x, y } di koordinat foto.
+  hitEdge(sx, sy) {
+    const p = this.editPoly;
+    if (!p) return null;
+    const v = this.pv, n = p.length / 2;
+    let best = null, bd = EDGE_PX * EDGE_PX;
+    for (let k = 0; k < n; k++) {
+      const ax = v.toScreenX(p[2 * k]), ay = v.toScreenY(p[2 * k + 1]);
+      const j = (k + 1) % n;
+      const bx = v.toScreenX(p[2 * j]), by = v.toScreenY(p[2 * j + 1]);
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      if (!len2) continue;
+      const t = Math.max(0, Math.min(1, ((sx - ax) * dx + (sy - ay) * dy) / len2));
+      const qx = ax + t * dx, qy = ay + t * dy;
+      const d = (sx - qx) ** 2 + (sy - qy) ** 2;
+      if (d < bd) {
+        bd = d;
+        const [ix, iy] = v.toImage(qx, qy);
+        best = { at: 2 * (k + 1), x: ix, y: iy };
+      }
+    }
+    return best;
+  },
+
+  setEditPoly(p) {
+    this.editPoly = p;
+    this.editPath = Geo.path(p);
+    this.polyDirty = true;
+    this.renderModebar();
+    this.redraw();
+  },
+
+  removeVertex(i) {
+    if (this.editPoly.length / 2 <= MIN_VERTICES) { UI.info(`Polygon minimal ${MIN_VERTICES} simpul.`); return; }
+    const p = this.editPoly.slice();
+    p.splice(i, 2);
+    this.setEditPoly(p);
+  },
+
+  dragVertex(i) {
+    const v = this.pv;
+    trackDrag(v.cv, (mx, my) => {
+      const [ix, iy] = v.toImage(mx, my);
+      this.editPoly[i] = ix;
+      this.editPoly[i + 1] = iy;
+      this.editPath = Geo.path(this.editPoly);
+      this.polyDirty = true;
+      this.redraw();
+    }, () => {});
+  },
+
+  // Mode edit polygon: seret simpul; Alt/Ctrl+klik simpul = hapus; klik pada sisi = tambah simpul lalu seret.
+  editPolyDown(e, sx, sy) {
+    const i = this.hitVertex(sx, sy);
+    if (i >= 0) {
+      e.preventDefault();
+      if (e.altKey || e.ctrlKey) this.removeVertex(i);
+      else this.dragVertex(i);
+      return;
+    }
+    const edge = this.hitEdge(sx, sy);
+    if (!edge) return;
+    e.preventDefault();
+    const p = this.editPoly.slice();
+    p.splice(edge.at, 0, edge.x, edge.y);
+    this.setEditPoly(p);
+    this.dragVertex(edge.at % p.length);
+  },
+
+  photoContext(e) {
+    if (this.mode !== "editpoly") return;
+    e.preventDefault();
+    const [sx, sy] = localPos(this.pv.cv, e);
+    const i = this.hitVertex(sx, sy);
+    if (i >= 0) this.removeVertex(i);
+  },
+
   photoDown(e, sx, sy) {
     if (!this.st) return;
     const v = this.pv;
     const [x, y] = v.toImage(sx, sy);
     if (this.mode === "align") { e.preventDefault(); this.addPairPoint("p", x, y); return; }
     if (this.mode === "add") { e.preventDefault(); this.addAnnotation(x, y); return; }
-    if (this.mode === "editpoly") {
-      const i = this.hitVertex(sx, sy);
-      if (i < 0) return;
-      e.preventDefault();
-      trackDrag(v.cv, (mx, my) => {
-        const [ix, iy] = v.toImage(mx, my);
-        this.editPoly[i] = ix;
-        this.editPoly[i + 1] = iy;
-        this.editPath = Geo.path(this.editPoly);
-        this.polyDirty = true;
-        this.redraw();
-      }, () => {});
-      return;
-    }
+    if (this.mode === "editpoly") { this.editPolyDown(e, sx, sy); return; }
     if (e.shiftKey || e.altKey) {
       e.preventDefault();
       this.refine(e.shiftKey ? "pos" : "neg", x, y);
@@ -683,6 +750,7 @@ const Editor = {
     let cur = "";
     if (this.mode === "editpoly") {
       if (this.hitVertex(sx, sy) >= 0) cur = "move";
+      else if (this.hitEdge(sx, sy)) cur = "copy";
     } else if (this.hitPoint(sx, sy)) {
       cur = this.editable() ? "move" : "pointer";
     } else {

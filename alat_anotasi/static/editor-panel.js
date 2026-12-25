@@ -220,7 +220,9 @@ Object.assign(Editor, {
       text.textContent = `Tambah anotasi: klik pada biji untuk membuat anotasi ${c ? c.code : ""} (${cls || "pilih kelas"}).`;
       acts.replaceChildren(btn("cancel", "Batal (Esc)"));
     } else if (this.mode === "editpoly") {
-      text.textContent = `Edit polygon ${this.sel || ""}: seret simpul (kotak putih) ke tepi biji.`;
+      const nv = this.editPoly ? this.editPoly.length / 2 : 0;
+      text.textContent = `Edit polygon ${this.sel || ""} (${nv} simpul): seret simpul (kotak putih) ke tepi biji · ` +
+        `klik sisi/bulatan kecil = tambah simpul · klik kanan atau Alt+klik simpul = hapus simpul.`;
       acts.replaceChildren(btn("save-poly", "Simpan polygon (Enter)", "primary"), btn("cancel", "Batal (Esc)"));
     } else if (this.mode === "align") {
       const done = this.pairs.filter((q) => q.r && q.p).length;
