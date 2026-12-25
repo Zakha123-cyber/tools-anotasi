@@ -9,6 +9,13 @@ function isTyping(t) {
   return false;
 }
 
+// Enter/Spasi pada tombol, tautan, atau kontrol form harus mengaktifkan elemen itu
+// (aksesibilitas keyboard), bukan pintasan editor.
+function isControl(t) {
+  return !!(t && t !== document.body && t.closest &&
+    t.closest("button, a[href], input, select, textarea, summary, [role='button'], [contenteditable='true']"));
+}
+
 function route() {
   const m = location.hash.match(/^#\/foto\/(\d+)/);
   const inEditor = !!m;
@@ -35,6 +42,7 @@ function setSpace(on) {
 document.addEventListener("keydown", (e) => {
   if (!Editor.active || isTyping(e.target)) return;
   if (e.ctrlKey || e.metaKey) return;
+  if ((e.key === "Enter" || e.key === " ") && isControl(e.target)) return;
   const once = !e.repeat;
   switch (e.key) {
     case " ":
@@ -89,13 +97,20 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => {
   if (e.key === " ") {
     setSpace(false);
-    if (Editor.active && !isTyping(e.target)) e.preventDefault();
+    if (Editor.active && !isControl(e.target)) e.preventDefault();
   } else if (e.key === "Alt" && Editor.active) {
     e.preventDefault();
   }
 });
 
 window.addEventListener("blur", () => setSpace(false));
+
+// Tombol yang diklik dengan mouse (detail > 0) tidak menahan fokus, supaya Enter/Spasi
+// berikutnya kembali menjadi pintasan editor. Fokus lewat Tab tetap utuh.
+document.addEventListener("click", (e) => {
+  const b = e.detail > 0 && e.target.closest ? e.target.closest("button") : null;
+  if (b) b.blur();
+});
 
 List.init();
 Editor.init();
