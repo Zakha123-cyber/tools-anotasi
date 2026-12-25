@@ -100,6 +100,9 @@ def align_images(ref_path: Path, photo_path: Path, pins: list[Pin]) -> AlignResu
     if d1 is None or d2 is None or len(k1) < 4 or len(k2) < 4:
         return _fail("fitur gambar terlalu sedikit")
 
+    # Pohon kd FLANN dan RANSAC memakai RNG OpenCV (per thread): benih tetap supaya hasil
+    # penyelarasan sama dari satu proses ke proses berikutnya.
+    cv2.setRNGSeed(0)
     flann = cv2.FlannBasedMatcher(dict(algorithm=1, trees=5), dict(checks=64))
     good = []
     for pair in flann.knnMatch(d1, d2, k=2):

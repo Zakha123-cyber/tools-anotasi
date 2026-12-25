@@ -100,3 +100,17 @@ def test_real_scn0004_hull_pin_lands_on_hull():
     hl = next(p for p in pf.pins if p.code == "HL" and p.y < 200)
     x, y = map_points(res.H, [(hl.x, hl.y)])[0]
     assert abs(x - 137) < 25 and abs(y - 133) < 25
+
+
+def test_alignment_reproducible_regardless_of_rng_state(tmp_path):
+    ref = make_ref(seed=5)
+    photo = cv2.warpPerspective(ref, H_TRUE, (1728, 1728), borderValue=200)
+    write(tmp_path / "ref.png", ref)
+    write(tmp_path / "photo.jpg", photo)
+    out = []
+    for seed in (1, 987654):
+        cv2.setRNGSeed(seed)
+        np.random.seed(seed)
+        r = align_images(tmp_path / "ref.png", tmp_path / "photo.jpg", pins=[])
+        out.append((r.n_good, r.n_inliers, r.H))
+    assert out[0] == out[1]
